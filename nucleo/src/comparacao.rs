@@ -90,7 +90,7 @@ pub struct Sumido {
 }
 
 /// O que há em comum entre achado, segredo e dependência.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Item {
     pub id: String,
     pub impressao: String,
@@ -99,6 +99,7 @@ pub struct Item {
     pub titulo: String,
     pub local: String,
     pub severidade: Severidade,
+    #[serde(skip)]
     trecho: Option<(String, String)>,
 }
 

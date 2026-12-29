@@ -15,6 +15,7 @@ pub mod execucao;
 pub mod idioma;
 pub mod instalacao;
 pub mod julgamento;
+pub mod modelos;
 pub mod patch;
 pub mod relatorio;
 pub mod repo;

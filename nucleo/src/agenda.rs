@@ -32,15 +32,17 @@ impl Provedor {
         }
     }
 
-    pub fn instalado(self) -> bool {
+    /// Onde ele está no PATH.
+    pub fn executavel(self) -> Option<PathBuf> {
         let extensoes: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
-        std::env::var_os("PATH").is_some_and(|p| {
-            std::env::split_paths(&p).any(|d| {
-                extensoes
-                    .iter()
-                    .any(|e| d.join(format!("{}{e}", self.programa())).is_file())
-            })
-        })
+        let caminhos = std::env::var_os("PATH")?;
+        std::env::split_paths(&caminhos)
+            .flat_map(|d| extensoes.iter().map(move |e| d.join(format!("{}{e}", self.programa()))))
+            .find(|c| c.is_file())
+    }
+
+    pub fn instalado(self) -> bool {
+        self.executavel().is_some()
     }
 }
 
@@ -212,6 +214,7 @@ pub struct Config {
     /// Suspende todos os agendamentos sem apagá-los.
     pub pausado: bool,
     pub avisar: Avisar,
+    pub aparencia: Aparencia,
     /// Já perguntamos/instalamos os comandos do Copilot uma vez.
     pub apresentado: bool,
     pub agendas: Vec<Agenda>,
@@ -226,12 +229,39 @@ pub enum Avisar {
     Nunca,
 }
 
+/// Os temas são os do Crivo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Aparencia {
+    pub tema: Tema,
+    pub modo: ModoDaTela,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tema {
+    #[default]
+    MinimoPlus,
+    PretoBranco,
+    Aurora,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModoDaTela {
+    #[default]
+    Sistema,
+    Claro,
+    Escuro,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             idioma: "auto".into(),
             pausado: false,
             avisar: Avisar::Novos,
+            aparencia: Aparencia::default(),
             apresentado: false,
             agendas: vec![],
         }
