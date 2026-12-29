@@ -22,8 +22,8 @@ ignore = "0.4"
 # Consulta de vulnerabilidades no OSV.
 ureq = { version = "2", features = ["json"] }
 toml = "0.8"
-# O relatório é escrito em Markdown uma vez só; o HTML sai dele.
-pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+# O hash dos scripts do relatório, na política de segurança da página.
+base64 = "0.22"
 sys-locale = "0.3"
 dirs = "6"
 # `canonicalize` sem o prefixo \\?\ do Windows, que o git e o cmd não entendem.

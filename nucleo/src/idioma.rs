@@ -183,7 +183,155 @@ const TEXTOS: &[(&str, [&str; 3])] = &[
         "descartado",
         ["candidato descartado", "candidate dropped", "candidato descartado"],
     ),
+    // A tela do relatório (app/ui/js/relatorio.js)
+    (
+        "procurar",
+        ["Procurar no relatório", "Search the report", "Buscar en el informe"],
+    ),
+    (
+        "procurar_ex",
+        [
+            "Título, arquivo, CWE, pacote, cenário…",
+            "Title, file, CWE, package, scenario…",
+            "Título, archivo, CWE, paquete, escenario…",
+        ],
+    ),
+    ("contagem", ["{n} de {total}", "{n} of {total}", "{n} de {total}"]),
+    ("limpar", ["Limpar filtros", "Clear filters", "Limpiar filtros"]),
+    ("copiar_lista", ["Copiar lista", "Copy list", "Copiar lista"]),
+    ("copiado", ["Copiado", "Copied", "Copiado"]),
+    ("so_novos", ["Só os novos", "New only", "Solo los nuevos"]),
+    (
+        "todos_especialistas",
+        ["Todos os especialistas", "All specialists", "Todos los especialistas"],
+    ),
+    ("todas_pastas", ["Todas as pastas", "All folders", "Todas las carpetas"]),
+    ("raiz", ["(raiz)", "(root)", "(raíz)"]),
+    ("especialista", ["Especialista", "Specialist", "Especialista"]),
+    ("pasta", ["Pasta", "Folder", "Carpeta"]),
+    ("ordem", ["Ordem", "Order", "Orden"]),
+    (
+        "por_severidade",
+        ["Mais graves primeiro", "Most severe first", "Más graves primero"],
+    ),
+    ("por_arquivo", ["Por arquivo", "By file", "Por archivo"]),
+    (
+        "por_data",
+        ["Mais recentes primeiro", "Newest first", "Más recientes primero"],
+    ),
+    ("situacao", ["Situação", "Status", "Situación"]),
+    ("aberto", ["Em aberto", "Open", "Abiertos"]),
+    ("aceito", ["Aceitos", "Accepted", "Aceptados"]),
+    ("inconclusivo", ["Inconclusivos", "Inconclusive", "No concluyentes"]),
+    ("rejeitado", ["Rejeitados", "Rejected", "Rechazados"]),
+    ("resolvido", ["Sumiram", "Gone", "Desaparecidos"]),
+    ("todos", ["Tudo", "All", "Todo"]),
+    ("codigo", ["Código", "Code", "Código"]),
+    ("segredo", ["Segredos", "Secrets", "Secretos"]),
+    ("dependencia", ["Dependências", "Dependencies", "Dependencias"]),
+    ("sem_severidade", ["Sem severidade", "No severity", "Sin severidad"]),
+    (
+        "nada_no_filtro",
+        [
+            "Nada corresponde aos filtros.",
+            "Nothing matches the filters.",
+            "Nada coincide con los filtros.",
+        ],
+    ),
+    (
+        "nada_aberto",
+        [
+            "Nada em aberto. Isso não prova que o código está seguro: veja a cobertura.",
+            "Nothing open. That does not prove the code is safe: see the coverage.",
+            "Nada abierto. Eso no prueba que el código sea seguro: vea la cobertura.",
+        ],
+    ),
+    (
+        "sem_ia",
+        [
+            "Os agentes de IA não rodaram: só segredos e dependências foram conferidos.",
+            "The AI agents did not run: only secrets and dependencies were checked.",
+            "Los agentes de IA no se ejecutaron: solo se revisaron secretos y dependencias.",
+        ],
+    ),
+    ("mostrar_mais", ["Mostrar mais {n}", "Show {n} more", "Mostrar {n} más"]),
+    (
+        "abrir_codigo",
+        ["Abrir no VS Code", "Open in VS Code", "Abrir en VS Code"],
+    ),
+    (
+        "copiar_correcao",
+        [
+            "Copiar comando de correção",
+            "Copy fix command",
+            "Copiar comando de corrección",
+        ],
+    ),
+    (
+        "copiar_achado",
+        ["Copiar em Markdown", "Copy as Markdown", "Copiar en Markdown"],
+    ),
+    ("visto_desde", ["visto desde {d}", "seen since {d}", "visto desde {d}"]),
+    (
+        "aceito_ate",
+        [
+            "Aceito até {d}, por {p}",
+            "Accepted until {d}, by {p}",
+            "Aceptado hasta {d}, por {p}",
+        ],
+    ),
+    (
+        "encontrado_em",
+        ["Encontrado em {campo}:", "Found in {campo}:", "Encontrado en {campo}:"],
+    ),
+    (
+        "trecho_antigo",
+        [
+            "A linha já não está assim no arquivo.",
+            "The line is no longer like this in the file.",
+            "La línea ya no está así en el archivo.",
+        ],
+    ),
+    ("codigo_rotulo", ["Código", "Code", "Código"]),
+    (
+        "votos",
+        ["Votos dos céticos", "Skeptics' votes", "Votos de los escépticos"],
+    ),
+    ("atual", ["Instalada", "Installed", "Instalada"]),
+    (
+        "sem_correcao",
+        ["ainda sem correção", "no fix yet", "aún sin corrección"],
+    ),
+    (
+        "so_dev",
+        ["só no desenvolvimento", "development only", "solo en desarrollo"],
+    ),
+    (
+        "outros_nomes",
+        ["Também conhecida como", "Also known as", "También conocida como"],
+    ),
+    (
+        "no_commit",
+        [
+            "Só no histórico do git, commit {c}",
+            "Only in the git history, commit {c}",
+            "Solo en el historial de git, commit {c}",
+        ],
+    ),
+    (
+        "precisa_js",
+        [
+            "Esta página precisa de JavaScript. O mesmo relatório, em texto, está em relatorio.md.",
+            "This page needs JavaScript. The same report, as text, is in relatorio.md.",
+            "Esta página necesita JavaScript. El mismo informe, en texto, está en relatorio.md.",
+        ],
+    ),
 ];
+
+/// Todos os textos num idioma, para a tela do relatório.
+pub fn todos(idioma: &str) -> std::collections::BTreeMap<&'static str, &'static str> {
+    TEXTOS.iter().map(|(c, t)| (*c, t[coluna(idioma)])).collect()
+}
 
 pub fn t(chave: &str, idioma: &str) -> &'static str {
     TEXTOS
@@ -209,12 +357,19 @@ mod testes {
     /// Uma chave escrita errada apareceria como "?" no relatório.
     #[test]
     fn todas_as_chaves_usadas_no_relatorio_existem() {
-        let fonte = include_str!("relatorio.rs");
-        let re = regex::Regex::new(r#"\bt\("(\w+)"\)"#).unwrap();
-        let usadas: Vec<_> = re.captures_iter(fonte).map(|c| c[1].to_string()).collect();
-        assert!(usadas.len() > 30);
-        for c in usadas {
-            assert_ne!(t(&c, "pt"), "?", "{c}");
+        let re = regex::Regex::new(r#"\bt\("(\w+)""#).unwrap();
+        for fonte in [
+            include_str!("relatorio.rs"),
+            include_str!("../../app/ui/js/relatorio.js"),
+            include_str!("../../app/ui/js/relatorio-avulso.js"),
+        ] {
+            for c in re.captures_iter(fonte) {
+                assert_ne!(t(&c[1], "pt"), "?", "{}", &c[1]);
+            }
         }
+        let mut chaves: Vec<_> = TEXTOS.iter().map(|(c, _)| c).collect();
+        chaves.sort();
+        chaves.dedup();
+        assert_eq!(chaves.len(), TEXTOS.len(), "chave repetida");
     }
 }

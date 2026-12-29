@@ -185,7 +185,7 @@ pub fn varrer(
         p.fez.ia = true;
     }
     comparar(&mut p, &repo, &pasta)?;
-    let relatorio = relatorio::gravar_tudo(&p, &pasta)?;
+    let relatorio = relatorio::gravar_tudo(&p, &repo, &pasta)?;
     Ok(Saida {
         produto: p,
         relatorio,
@@ -255,7 +255,7 @@ pub fn fechar_na_pasta(
     p.fez.ia = true;
     regras_fixas(repo, &mut p, com_segredos, fonte, avisar)?;
     comparar(&mut p, repo, pasta)?;
-    let relatorio = relatorio::gravar_tudo(&p, pasta)?;
+    let relatorio = relatorio::gravar_tudo(&p, repo, pasta)?;
     Ok(Saida {
         produto: p,
         relatorio,
@@ -338,18 +338,13 @@ impl Equipe<'_> {
             }
         }
         let mut candidatos = vec![];
-        for ((_, quem), resposta) in pedidos.iter().zip(respostas) {
-            let Some(r) = resposta else { continue };
-            candidatos.extend(r.candidatos.into_iter().map(|mut c| {
-                // Só vale quem trabalhou nesse pedido. Com um só, não há dúvida de quem foi.
-                if !quem.iter().any(|q| q.id == c.especialista) {
-                    c.especialista = match quem[..] {
-                        [unico] => unico.id.into(),
-                        _ => String::new(),
-                    };
+        for mut r in respostas.into_iter().flatten() {
+            for c in &mut r.candidatos {
+                if por_id(&c.especialista).is_none() {
+                    c.especialista.clear();
                 }
-                c
-            }));
+            }
+            candidatos.extend(r.candidatos);
             cob.duvidas.extend(r.duvidas);
         }
 
@@ -443,12 +438,15 @@ impl Equipe<'_> {
         if e.nivel == Nivel::Quick {
             return Ok((String::new(), vec![tudo]));
         }
+        let especialistas = match catalogo(indicios, &[".".into()]) {
+            c if c.is_empty() => c,
+            c => format!("\nEspecialistas disponíveis:\n\n{c}"),
+        };
         let mensagem = format!(
-            "Escopo: `{}` (relativo a `{}`).\nMáximo de áreas: {}.\n\nEspecialistas disponíveis:\n\n{}\n{}",
+            "Escopo: `{}` (relativo a `{}`).\nMáximo de áreas: {}.\n{especialistas}{}",
             e.escopo,
             self.repo.raiz.display(),
             e.nivel.areas(),
-            catalogo(indicios, &[".".into()]),
             self.contexto()
         );
         match self.pedir::<Mapa>(Papel::Mapeador, "Mapeando o repositório", &mensagem) {

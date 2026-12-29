@@ -18,6 +18,7 @@ pub mod idioma;
 pub mod instalacao;
 pub mod julgamento;
 pub mod modelos;
+pub mod painel;
 pub mod patch;
 pub mod relatorio;
 pub mod repo;

@@ -302,6 +302,40 @@ impl Busca {
     }
 }
 
+/// As linhas `de..=ate` (a primeira é 1) com os segredos trocados por `***`, para mostrar
+/// código no relatório. Aqui sobra máscara: não importa se o valor parece de verdade.
+pub fn mascarar(linhas: &[String], de: usize, ate: usize) -> Vec<(usize, String)> {
+    let mut na_chave = false;
+    let mut saida = vec![];
+    for (i, linha) in linhas.iter().enumerate().take(ate) {
+        let n = i + 1;
+        let fecha = linha.contains("-----END ");
+        if n >= de.max(1) {
+            let mut texto = linha.clone();
+            if na_chave && !fecha {
+                texto = MARCA.into();
+            } else if linha.len() <= LINHA_MAXIMA {
+                for r in REGRAS.iter() {
+                    let valores: Vec<String> = r
+                        .padrao
+                        .captures_iter(&texto)
+                        .filter_map(|c| Some(c.get(1)?.as_str().to_string()))
+                        .collect();
+                    for v in valores {
+                        texto = texto.replace(&v, MARCA);
+                    }
+                }
+            } else {
+                texto = MARCA.into();
+            }
+            saida.push((n, texto));
+        }
+        // O corpo de uma chave privada ocupa as linhas seguintes.
+        na_chave = !fecha && (na_chave || (linha.contains("-----BEGIN ") && linha.contains("PRIVATE KEY")));
+    }
+    saida
+}
+
 /// Exemplo, variável ou marcador, e não um valor de verdade.
 fn de_mentira(valor: &str) -> bool {
     let v = valor.to_lowercase();
@@ -382,6 +416,25 @@ fn caminho_da_trava(repo: &Repo) -> Resultado<std::path::PathBuf> {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn mascara_o_codigo_que_vai_para_o_relatorio() {
+        let linhas: Vec<String> = [
+            "a();",
+            "-----BEGIN RSA PRIVATE KEY-----", // sentinela:allow
+            "MIIEpAIBAAKCAQEA",
+            "-----END RSA PRIVATE KEY-----",
+            // Repetido não parece de verdade, e ainda assim não aparece.
+            r#"senha = "aaaaaaaaaaaa"; token: 'bbbbbbbbbbbb'"#,
+        ]
+        .map(String::from)
+        .into();
+        let so = |de, ate| -> Vec<String> { mascarar(&linhas, de, ate).into_iter().map(|(_, l)| l).collect() };
+        assert_eq!(so(0, 3), ["a();", "***", "***"]);
+        assert_eq!(so(3, 3), ["***"], "o começo da chave está fora do pedaço mostrado");
+        assert_eq!(so(4, 9)[1], r#"senha = "***"; token: '***'"#);
+        assert_eq!(mascarar(&linhas, 5, 9)[0].0, 5);
+    }
 
     fn em(linha: &str) -> Vec<Segredo> {
         let mut b = Busca::default();

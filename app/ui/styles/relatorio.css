@@ -1,0 +1,496 @@
+/*
+ * relatorio.css: o relatório que se pesquisa e filtra, no app e no relatorio.html.
+ */
+
+.relatorio {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e4);
+}
+
+.relatorio small {
+  font-size: var(--tamanho-pp);
+  color: var(--texto-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.relatorio mark {
+  background: var(--aviso-suave);
+  color: inherit;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--aviso-suave);
+}
+
+.relatorio .segmentado {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+/* Os números são também os filtros. */
+.r-graus {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  overflow: hidden;
+}
+
+.grau {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--e3) var(--e4);
+  border: none;
+  border-left: 1px solid var(--borda);
+  background: var(--superficie);
+  color: var(--texto-2);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transicao);
+}
+
+.grau:first-child {
+  border-left: none;
+}
+
+.grau strong {
+  font-family: var(--fonte-titulo);
+  font-weight: var(--peso-titulo);
+  font-size: 30px;
+  line-height: 1.15;
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
+
+.grau.erro strong {
+  color: var(--erro);
+}
+
+.grau.aviso strong {
+  color: var(--aviso);
+}
+
+.grau.zero strong {
+  color: var(--texto-3);
+}
+
+.grau:hover {
+  background: var(--superficie-2);
+}
+
+.grau.escolhido {
+  background: var(--superficie-2);
+  box-shadow: inset 0 -3px 0 var(--destaque);
+  color: var(--texto);
+}
+
+/* A busca acompanha a rolagem: a lista pode ser longa. */
+.r-barra {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e2);
+  padding: var(--e3) 0 var(--e2);
+  background: var(--rodape-fundo);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--borda);
+}
+
+.r-barra input[type="search"] {
+  width: 100%;
+  font-size: 15px;
+  padding: 9px 12px;
+}
+
+.r-filtros,
+.r-contagem,
+.fichas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--e2);
+}
+
+.r-barra select {
+  color: var(--texto);
+  max-width: 180px;
+  padding: 5px 8px;
+  font-size: var(--tamanho-p);
+}
+
+.r-filtros .marcar {
+  font-size: var(--tamanho-p);
+  margin-left: var(--e1);
+}
+
+.ficha {
+  border: 1px solid var(--borda-forte);
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--superficie);
+  color: var(--texto-2);
+  font-size: var(--tamanho-p);
+  cursor: pointer;
+}
+
+.ficha:hover {
+  background: var(--superficie-3);
+}
+
+.ficha.escolhido {
+  background: var(--destaque);
+  border-color: var(--destaque);
+  color: var(--sobre-destaque);
+}
+
+.ficha.escolhido small {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.r-contagem {
+  gap: var(--e4);
+  min-height: 24px;
+  font-size: var(--tamanho-p);
+  color: var(--texto-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.r-contagem select {
+  margin-left: auto;
+}
+
+.relatorio .botao.link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--texto-2);
+  font-size: var(--tamanho-p);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.relatorio .botao.link:hover {
+  color: var(--texto);
+}
+
+/* --- a lista --- */
+
+.item {
+  border-bottom: 1px solid var(--borda);
+}
+
+.item > summary {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
+  gap: var(--e3);
+  align-items: start;
+  padding: var(--e3) var(--e2);
+  font-size: var(--tamanho);
+  color: var(--texto);
+  list-style: none;
+  transition: background var(--transicao);
+}
+
+.item > summary::-webkit-details-marker {
+  display: none;
+}
+
+.item > summary:hover,
+.item[open] > summary {
+  background: var(--superficie-2);
+}
+
+.item > summary > .selo {
+  justify-self: start;
+  margin-top: 1px;
+}
+
+.item .nome {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.item .titulo {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.item .id {
+  margin-right: var(--e2);
+  font-weight: 400;
+  color: var(--texto-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.item .meta,
+.r-cobertura .meta {
+  gap: 0 var(--e3);
+}
+
+.item .pista {
+  font-size: var(--tamanho-p);
+  color: var(--texto-2);
+  overflow-wrap: anywhere;
+}
+
+.item .corpo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e4);
+  padding: var(--e2) var(--e2) var(--e5) calc(74px + var(--e3) + var(--e2));
+}
+
+.item .corpo > .meta:empty {
+  display: none;
+}
+
+.item .corpo p {
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+
+.item h3,
+.r-cobertura h3 {
+  margin-bottom: 4px;
+  font-family: var(--fonte);
+  font-size: var(--tamanho-p);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--texto-2);
+}
+
+.recado {
+  padding: var(--e2) var(--e3);
+  border-radius: var(--raio-m);
+  background: var(--superficie-3);
+}
+
+.relatorio a:not(.botao),
+.relatorio .fora {
+  color: var(--texto-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.relatorio .fora {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.trecho {
+  border: 1px solid var(--borda);
+  border-radius: var(--raio-m);
+  background: var(--superficie-2);
+  padding: var(--e2) 0;
+  overflow-x: auto;
+  white-space: pre;
+  word-break: normal;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.trecho > span {
+  display: flex;
+  min-width: max-content;
+  padding-right: var(--e4);
+}
+
+.trecho i {
+  flex: none;
+  width: 52px;
+  padding-right: var(--e3);
+  text-align: right;
+  font-style: normal;
+  color: var(--texto-3);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.trecho b {
+  font-weight: 400;
+}
+
+.trecho .marcada {
+  background: var(--erro-suave);
+  box-shadow: inset 3px 0 0 var(--erro);
+}
+
+.trecho .marcada i {
+  color: var(--erro);
+}
+
+.item ol {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.item ol li {
+  padding-bottom: 4px;
+}
+
+.item ol code {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.item dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px var(--e4);
+  margin: 0;
+}
+
+.item dt {
+  color: var(--texto-3);
+}
+
+.item dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.votos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.votos li {
+  display: grid;
+  grid-template-columns: 104px 92px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--e2);
+  padding: 4px 0;
+}
+
+.votos strong {
+  font-weight: 500;
+}
+
+.votos .selo {
+  justify-self: start;
+}
+
+.nada {
+  padding: var(--e5) var(--e2);
+  color: var(--texto-2);
+}
+
+.relatorio .mais {
+  margin-top: var(--e4);
+}
+
+/* --- a cobertura --- */
+
+.r-cobertura {
+  margin-top: var(--e5);
+}
+
+.r-cobertura > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--e2) var(--e4);
+  color: var(--texto);
+}
+
+.r-cobertura section {
+  margin-top: var(--e4);
+}
+
+.r-cobertura ul {
+  margin: 0;
+  padding-left: 18px;
+  max-width: 90ch;
+}
+
+.r-cobertura .caminhos {
+  display: block;
+  color: var(--texto-3);
+}
+
+/* --- o relatorio.html --- */
+
+.avulso {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 40px 32px 80px;
+}
+
+.avulso > header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e2);
+  margin-bottom: var(--e5);
+}
+
+.avulso :is(a, button, summary):focus-visible {
+  outline: 2px solid var(--destaque);
+  outline-offset: 2px;
+}
+
+.avulso a.botao {
+  color: inherit;
+}
+
+@media (max-width: 640px) {
+  .avulso {
+    padding: 24px 16px 60px;
+  }
+
+  .r-barra {
+    position: static;
+  }
+
+  .item .corpo {
+    padding-left: var(--e2);
+  }
+
+  .item > summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .item > summary > .selo:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .votos li {
+    grid-template-columns: auto 1fr;
+  }
+
+  .votos li > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media print {
+  .r-abas,
+  .r-barra,
+  .item .botoes {
+    display: none;
+  }
+
+  .trecho {
+    white-space: pre-wrap;
+  }
+
+  .trecho > span {
+    min-width: 0;
+  }
+
+  .item summary,
+  .item section,
+  .recado {
+    break-inside: avoid;
+  }
+}

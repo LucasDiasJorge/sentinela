@@ -1,13 +1,16 @@
 //! O que a tela pode pedir. Nada aqui recebe um caminho para abrir: só o id de um job.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Local};
 use sentinela_nucleo::agenda::{Agenda, Aparencia, Avisar, Config, Provedor};
-use sentinela_nucleo::comparacao::{Item, Produto};
+use sentinela_nucleo::especialistas;
+use sentinela_nucleo::execucao::abrir;
 use sentinela_nucleo::instalacao::{self, Instalada};
 use sentinela_nucleo::modelos::{self, Modelo};
-use sentinela_nucleo::repo::ler_json;
+use sentinela_nucleo::painel::Painel;
+use sentinela_nucleo::repo::{com_barra, Repo};
 use sentinela_nucleo::servico::{Job, Servico};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -36,14 +39,29 @@ pub struct EstadoDaTela {
     com_o_sistema: bool,
     versao: &'static str,
     atualizacao: Situacao,
+    especialistas: Vec<Especialidade>,
+}
+
+#[derive(Serialize)]
+struct Especialidade {
+    id: &'static str,
+    nome: &'static str,
 }
 
 #[tauri::command(async)]
 pub fn estado(app: AppHandle, servico: S) -> R<EstadoDaTela> {
     let config = servico.config();
     let agora = Local::now();
+    let idioma = servico.idioma();
     Ok(EstadoDaTela {
-        idioma: servico.idioma(),
+        especialistas: especialistas::todos()
+            .iter()
+            .map(|e| Especialidade {
+                id: e.id,
+                nome: e.nome(&idioma),
+            })
+            .collect(),
+        idioma,
         jobs: servico
             .jobs()
             .into_iter()
@@ -155,29 +173,56 @@ pub fn modelos(provedor: Provedor) -> Vec<Modelo> {
     modelos::modelos(provedor)
 }
 
-#[derive(Serialize)]
-pub struct Problema {
-    #[serde(flatten)]
-    item: Item,
-    novo: bool,
+/// O repositório e a pasta da execução de um job terminado.
+fn execucao(servico: &Servico, id: &str) -> R<(Repo, PathBuf)> {
+    let relatorio = servico
+        .job(id)
+        .map_err(texto)?
+        .relatorio
+        .ok_or("este job não tem relatório")?;
+    let pasta = relatorio.parent().ok_or("este job não tem relatório")?;
+    let (repo, pasta, _) = abrir(pasta).map_err(texto)?;
+    Ok((repo, pasta))
 }
 
-/// Os problemas em aberto de um job, do mais grave para o menos.
+/// O relatório que se pesquisa e filtra, com os rótulos no idioma do app.
 #[tauri::command(async)]
-pub fn problemas(servico: S, id: String) -> R<Vec<Problema>> {
-    let Some(relatorio) = servico.job(&id).map_err(texto)?.relatorio else {
-        return Ok(vec![]);
-    };
-    let p: Produto = ler_json(&relatorio.with_file_name("resultado.json")).map_err(texto)?;
-    let mut itens = p.abertos();
-    itens.sort_by_key(|i| std::cmp::Reverse(i.severidade));
-    Ok(itens
-        .into_iter()
-        .map(|item| Problema {
-            novo: !p.mudanca.primeira && p.mudanca.novos.contains(&item.impressao),
-            item,
-        })
-        .collect())
+pub fn relatorio(servico: S, id: String) -> R<serde_json::Value> {
+    let (repo, pasta) = execucao(&servico, &id)?;
+    let painel = Painel::da_pasta(&repo, &pasta).map_err(texto)?;
+    Ok(painel.para_a_tela(&servico.idioma()))
+}
+
+/// Só as páginas que explicam um CWE ou um aviso de dependência.
+#[tauri::command]
+pub fn abrir_link(app: AppHandle, url: &str) -> R<()> {
+    const PERMITIDOS: [&str; 2] = ["https://cwe.mitre.org/", "https://osv.dev/"];
+    if !PERMITIDOS.iter().any(|p| url.starts_with(p)) {
+        return Err("endereço fora dos permitidos".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(texto)
+}
+
+/// Abre no VS Code um arquivo que existe dentro do repositório do job.
+#[tauri::command]
+pub fn abrir_codigo(app: AppHandle, servico: S, id: &str, arquivo: &str, linha: usize) -> R<()> {
+    let (repo, _) = execucao(&servico, id)?;
+    let (caminho, _) = repo.arquivo(arquivo).ok_or("o arquivo não existe mais")?;
+    app.opener()
+        .open_url(no_vscode(&caminho, linha), None::<&str>)
+        .map_err(texto)
+}
+
+/// `vscode://file/C:/pasta/a.cs:12`
+fn no_vscode(caminho: &Path, linha: usize) -> String {
+    let mut url = "vscode://file/".to_string();
+    for b in com_barra(caminho).trim_start_matches('/').bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b':' | b'-' | b'_' | b'.' | b'~' => url.push(b as char),
+            _ => url += &format!("%{b:02X}"),
+        }
+    }
+    format!("{url}:{linha}")
 }
 
 /// A janela não tem a moldura do sistema: os botões são da tela, como no Crivo.
@@ -233,4 +278,17 @@ pub fn comandos_no_copilot(instalar: bool) -> R<()> {
     instalacao::instalar(&destino, &instalacao::chamada(&programa))
         .map(drop)
         .map_err(texto)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn o_endereco_do_vscode_aguenta_espaco_e_acento() {
+        assert_eq!(
+            no_vscode(Path::new("/home/ana/meu código/a#1.cs"), 7),
+            "vscode://file/home/ana/meu%20c%C3%B3digo/a%231.cs:7"
+        );
+    }
 }

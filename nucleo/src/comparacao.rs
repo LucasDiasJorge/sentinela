@@ -1,9 +1,9 @@
 //! O que mudou desde as execuções anteriores, e os riscos que você aceitou.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::achados::{combina, primeira_linha, Julgado, SemAncora};
@@ -11,6 +11,7 @@ use crate::dependencias::Vulneravel;
 use crate::erro::{regra, Resultado};
 use crate::execucao::{listar, Execucao};
 use crate::julgamento::{Severidade, Situacao};
+use crate::painel::Tipo;
 use crate::repo::{gravar_json, ler_json, Repo};
 use crate::segredos::Segredo;
 
@@ -78,6 +79,9 @@ pub struct Mudanca {
     pub primeira: bool,
     /// Impressões que nunca tinham aparecido.
     pub novos: HashSet<String>,
+    /// Impressão → o início da execução mais antiga em que ela apareceu.
+    #[serde(default)]
+    pub desde: HashMap<String, DateTime<Local>>,
     /// `Item::chave` de cada risco aceito que continua valendo.
     pub aceitos: HashSet<String>,
     pub sumiram: Vec<Sumido>,
@@ -90,6 +94,10 @@ pub struct Sumido {
     pub severidade: Severidade,
     /// A linha mudou ou saiu. Se continua igual, a varredura só não a apontou desta vez.
     pub corrigido: bool,
+    #[serde(default)]
+    pub tipo: Tipo,
+    #[serde(default)]
+    pub classe: String,
 }
 
 /// O que há em comum entre achado, segredo e dependência.
@@ -102,6 +110,7 @@ pub struct Item {
     pub titulo: String,
     pub local: String,
     pub severidade: Severidade,
+    pub tipo: Tipo,
     #[serde(skip)]
     trecho: Option<(String, String)>,
 }
@@ -142,6 +151,7 @@ impl Produto {
                     titulo: d.titulo.clone(),
                     local: format!("{}:{}", d.arquivo, d.linha),
                     severidade: j.severidade.unwrap_or(Severidade::Medium),
+                    tipo: Tipo::Codigo,
                     trecho: Some((d.arquivo.clone(), d.trecho.clone())),
                 }
             });
@@ -152,6 +162,7 @@ impl Produto {
             titulo: s.nome.clone(),
             local: format!("{}:{}", s.arquivo, s.linha),
             severidade: s.severidade,
+            tipo: Tipo::Segredo,
             trecho: None,
         });
         let dependencias = self.dependencias.iter().map(|v| Item {
@@ -161,6 +172,7 @@ impl Produto {
             titulo: format!("{} {}: {}", v.pacote, v.versao, v.resumo),
             local: v.arquivo.clone(),
             severidade: v.severidade,
+            tipo: Tipo::Dependencia,
             trecho: None,
         });
         achados.chain(segredos).chain(dependencias).collect()
@@ -228,7 +240,11 @@ pub fn comparar(produto: &mut Produto, repo: &Repo, pasta: &Path) -> Resultado<(
         .take(MEMORIA)
         .collect();
     let itens = produto.itens();
-    let vistos: HashSet<String> = anteriores.iter().flat_map(|p| p.itens()).map(|i| i.impressao).collect();
+    // Da mais nova para a mais velha: fica a data da mais velha.
+    let vistos: HashMap<String, DateTime<Local>> = anteriores
+        .iter()
+        .flat_map(|p| p.itens().into_iter().map(|i| (i.impressao, p.execucao.inicio)))
+        .collect();
     let agora: HashSet<&str> = itens.iter().map(|i| i.impressao.as_str()).collect();
     let aceites = aceites_validos(repo)?;
 
@@ -237,8 +253,9 @@ pub fn comparar(produto: &mut Produto, repo: &Repo, pasta: &Path) -> Resultado<(
         ..Default::default()
     };
     for i in &itens {
-        if !vistos.contains(&i.impressao) {
-            m.novos.insert(i.impressao.clone());
+        match vistos.get(&i.impressao) {
+            Some(quando) => drop(m.desde.insert(i.impressao.clone(), *quando)),
+            None => drop(m.novos.insert(i.impressao.clone())),
         }
         if aceites
             .iter()
@@ -273,6 +290,8 @@ pub fn comparar(produto: &mut Produto, repo: &Repo, pasta: &Path) -> Resultado<(
                 local: i.local,
                 severidade: i.severidade,
                 corrigido: !continua,
+                tipo: i.tipo,
+                classe: i.classe,
             });
         }
     }

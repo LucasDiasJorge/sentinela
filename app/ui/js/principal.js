@@ -16,7 +16,7 @@ async function irPara(tela, id) {
   if (tela === "agenda" || lugar.tela === "agenda") rascunho = null;
   lugar = { tela, id };
   if (tela === "job") {
-    doJob = { id, log: [], problemas: [] };
+    doJob = { id, log: [], relatorio: null };
     await carregarJob(id);
   }
   desenhar();
@@ -79,10 +79,10 @@ function desenharConteudo() {
   const rolagem = c.scrollTop;
   const focaveis = () => [...c.querySelectorAll("button, select, input, summary")];
   const foco = focaveis().indexOf(document.activeElement);
-  const aberto = c.dataset.lugar === JSON.stringify(lugar) ? c.querySelector("details")?.open : undefined;
+  const aberto = c.dataset.lugar === JSON.stringify(lugar) ? c.querySelector("details.log")?.open : undefined;
   c.replaceChildren(...[TELAS[lugar.tela]()].flat());
   c.dataset.lugar = JSON.stringify(lugar);
-  const detalhes = c.querySelector("details");
+  const detalhes = c.querySelector("details.log");
   if (detalhes && aberto !== undefined) detalhes.open = aberto;
   c.scrollTop = rolagem;
   if (foco >= 0) focaveis()[foco]?.focus({ preventScroll: true });
@@ -96,10 +96,13 @@ function desenhar() {
 }
 
 async function atualizar() {
+  // Um relatório aberto não muda mais: outro job andando não mexe em quem está lendo.
+  const lendo = lugar.tela === "job" && doJob.id === lugar.id && doJob.relatorio;
   estado = await invoke("estado");
-  if (lugar.tela === "job") await carregarJob(lugar.id);
+  if (lugar.tela === "job" && !lendo) await carregarJob(lugar.id);
   desenharBarra();
   desenharLateral();
+  if (lendo && estado.jobs.some((j) => j.id === lugar.id)) return;
   // Um formulário em edição ou uma lista aberta não se redesenham por baixo de quem usa.
   const listaAberta = document.activeElement?.tagName === "SELECT" && lugar.tela !== "ajustes";
   if (lugar.tela !== "agenda" && !listaAberta) desenharConteudo();

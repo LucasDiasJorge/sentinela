@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{Duration, Local};
 use semantic_kernel_rs::prelude::*;
@@ -11,6 +11,7 @@ use sentinela_nucleo::comparacao::aceitar;
 use sentinela_nucleo::dependencias::Fonte;
 use sentinela_nucleo::execucao::Nivel;
 use sentinela_nucleo::julgamento::Situacao;
+use sentinela_nucleo::painel::{Estado as EstadoDoItem, Painel};
 use sentinela_nucleo::repo::{git, Repo};
 use sentinela_nucleo::servico::{Estado, Servico};
 use sentinela_nucleo::varredura::{varrer, Medidor, Saida};
@@ -39,6 +40,89 @@ fn projeto() -> tempfile::TempDir {
     g(&["add", "."]);
     g(&["commit", "-qm", "a"]);
     t
+}
+
+/// As instruções de sistema de cada pedido, para conferir o que cada agente recebeu.
+type Recebidas = Arc<Mutex<Vec<(String, String)>>>;
+
+#[test]
+fn cada_area_recebe_os_especialistas_do_que_existe_nela() {
+    let p = projeto();
+    std::fs::write(
+        p.path().join("nfe.js"),
+        "const senha = 'k8Zq2Lm9Xw4Rt7';\nassinar(infNFe);\nel.innerHTML = nota.obs;\n", // sentinela:allow
+    )
+    .unwrap();
+    let recebidas = Recebidas::default();
+    let nucleo = |ids: Value| {
+        let recebidas = recebidas.clone();
+        move |pasta: &Path, m: Medidor| {
+            let (recebidas, ids) = (recebidas.clone(), ids.clone());
+            let motor = move |p: &Pedido, _: &Contexto| -> Resultado<Resposta> {
+                recebidas.lock().unwrap().push((p.agente.clone(), p.sistema.clone()));
+                Ok(Resposta::de_json(match p.agente.as_str() {
+                    "mapeador" => {
+                        assert!(p.mensagem.contains("- `documentos-fiscais`:"), "{}", p.mensagem);
+                        json!({ "resumo": "r", "areas": [{ "nome": "Notas", "caminhos": ["nfe.js"], "especialistas": ids }] })
+                    }
+                    "cacador" => {
+                        json!({ "candidatos": [{ "titulo": "XSS", "arquivo": "nfe.js", "linha": 3, "trecho": "el.innerHTML = nota.obs;", "cwe": "CWE-79", "especialista": "web-cliente", "cenario": "c", "caminho": ["nfe.js:1", "nfe.js:3"], "acesso": "anonimo", "impacto": "total" }] })
+                    }
+                    _ => {
+                        json!({ "votos": [{ "achado": "A1", "angulo": "alcance", "voto": "confirma", "evidencia": "nfe.js:3", "acesso": "anonimo", "impacto": "total" }] })
+                    }
+                }))
+            };
+            Ok(Kernel::construtor()
+                .motor_chamado("claude", motor)
+                .filtro(m)
+                .pasta(pasta)
+                .construir()?)
+        }
+    };
+    let varrer = |t: &Tarefa, ids: Value| varrer(t, "pt", &nucleo(ids), &SemRede, &Controle::novo(), &|_| {}).unwrap();
+    let dos = |papel: &str| -> Vec<String> {
+        let todas = std::mem::take(&mut *recebidas.lock().unwrap());
+        todas.into_iter().filter(|(p, _)| p == papel).map(|(_, i)| i).collect()
+    };
+
+    // Um id inventado cai, e o caçador recebe os que o mapeador escolheu.
+    let mut tarefa = Tarefa::nova(p.path().into());
+    let s = varrer(&tarefa, json!(["web-cliente", "inventado", "documentos-fiscais"]));
+    let cacadores = dos("cacador");
+    assert_eq!(cacadores.len(), 1);
+    assert!(cacadores[0].contains("# Navegador e interface web") && cacadores[0].contains("# Documentos fiscais"));
+    assert!(!cacadores[0].contains("# Injeção e entrada hostil"));
+    let c = &s.produto.cobertura.examinado[0];
+    assert_eq!(c.especialistas, ["web-cliente", "documentos-fiscais"]);
+
+    // O relatório leva o código em volta, sem o segredo da linha vizinha.
+    let painel = std::fs::read_to_string(s.relatorio.with_extension("json")).unwrap();
+    assert!(
+        painel.contains("el.innerHTML") && !painel.contains("k8Zq2Lm9"),
+        "{painel}"
+    );
+    let html = std::fs::read_to_string(&s.relatorio).unwrap();
+    assert!(html.contains("el.innerHTML") && !html.contains("k8Zq2Lm9"));
+
+    // No profundo, um por especialista. O cético só recebe o que é do assunto do achado.
+    tarefa.nivel = Nivel::Deep;
+    let s = varrer(&tarefa, json!([]));
+    let r = std::mem::take(&mut *recebidas.lock().unwrap());
+    let de = |papel: &str| r.iter().filter(|(p, _)| p == papel).map(|(_, i)| i).collect::<Vec<_>>();
+    assert_eq!(de("cacador").len(), 3, "fiscal, web e dados");
+    assert!(de("cetico")
+        .iter()
+        .all(|i| i.contains("sanitizador") && !i.contains("tpAmb")));
+    // Já não é novo, e o relatório sabe desde quando.
+    assert_eq!(s.produto.mudanca.desde.len(), 2);
+
+    // A escolha do usuário vale para todas as áreas.
+    tarefa.nivel = Nivel::Normal;
+    tarefa.especialistas = vec!["injecao".into()];
+    varrer(&tarefa, json!(["web-cliente"]));
+    let c = dos("cacador");
+    assert!(c[0].contains("# Injeção e entrada hostil") && !c[0].contains("# Navegador e interface web"));
 }
 
 /// Responde como cada papel responderia.
@@ -114,6 +198,13 @@ fn varre_compara_com_a_anterior_e_respeita_o_risco_aceito() {
     .unwrap();
     let s = rodar(&tarefa).unwrap();
     assert!(s.produto.mudanca.sumiram[0].corrigido);
+    // Uma execução de antes da 0.4.0 não tem o relatorio.json: a tela sai do resultado.
+    let pasta = s.relatorio.parent().unwrap();
+    let gravado = Painel::da_pasta(&repo, pasta).unwrap();
+    std::fs::remove_file(pasta.join("relatorio.json")).unwrap();
+    let refeito = Painel::da_pasta(&repo, pasta).unwrap();
+    assert_eq!(gravado.para_a_tela("en"), refeito.para_a_tela("en"));
+    assert_eq!(refeito.itens[0].estado, EstadoDoItem::Corrigido);
     // Os relatórios não sujam o repositório; o risco aceito vai para o git.
     let status = git(p.path(), &["status", "--porcelain", "-uall"]).unwrap();
     assert!(

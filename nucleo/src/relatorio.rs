@@ -1,22 +1,25 @@
-//! O relatório: Markdown escrito aqui, HTML derivado dele, SARIF e o resultado em JSON.
+//! Os arquivos do relatório: Markdown (escrito aqui), HTML (ver `painel.rs`), SARIF e JSON.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::comparacao::{Item, Produto};
 use crate::erro::Resultado;
-use crate::execucao::Modo;
+use crate::especialistas::por_id;
+use crate::execucao::{Execucao, Modo};
 use crate::idioma;
 use crate::julgamento::{Angulo, Escolha, Severidade, Situacao};
-use crate::repo::{compacto, gravar, gravar_json};
+use crate::painel::Painel;
+use crate::repo::{compacto, gravar, gravar_json, Repo};
 use crate::{achados::Julgado, sarif};
 
 /// Grava tudo na pasta da execução e devolve o caminho do HTML.
-pub fn gravar_tudo(produto: &Produto, pasta: &Path) -> Resultado<PathBuf> {
-    let texto = markdown(produto);
-    gravar(&pasta.join("relatorio.md"), &texto)?;
+pub fn gravar_tudo(produto: &Produto, repo: &Repo, pasta: &Path) -> Resultado<PathBuf> {
+    gravar(&pasta.join("relatorio.md"), &markdown(produto))?;
+    let painel = Painel::montar(produto, repo);
+    gravar_json(&pasta.join("relatorio.json"), &painel)?;
     let html_em = pasta.join("relatorio.html");
-    gravar(&html_em, &html(&texto, &produto.execucao.idioma))?;
+    gravar(&html_em, &painel.html())?;
     gravar_json(&pasta.join("relatorio.sarif"), &sarif::exportar(produto))?;
     // Por último: é a existência dele que diz que a execução terminou.
     gravar_json(&pasta.join("resultado.json"), produto)?;
@@ -65,29 +68,10 @@ pub fn markdown(p: &Produto) -> String {
     let mut s: Vec<String> = vec![];
     let mut linha = |texto: String| s.push(texto);
     linha(format!("# {}\n", t("titulo")));
-    let alvo = match (e.modo, e.escopo.as_str()) {
-        (Modo::Diff, _) => format!("{} {}", t("mudancas_desde"), md(e.base.as_deref().unwrap_or("?"))),
-        (_, ".") => t("tudo").into(),
-        (_, escopo) => codigo(escopo),
-    };
-    linha(format!("- **{}**: {alvo} ({}, {})", t("alvo"), e.modo, e.nivel));
-    linha(format!(
-        "- **{}**: {}{}",
-        t("commit"),
-        e.commit
-            .as_ref()
-            .map_or(t("sem_git").to_string(), |c| codigo(&c[..c.len().min(12)])),
-        if e.alteracoes_locais {
-            format!(", {}", t("locais"))
-        } else {
-            String::new()
-        }
-    ));
-    linha(format!(
-        "- **{}**: {}\n",
-        t("inicio"),
-        e.inicio.format("%Y-%m-%d %H:%M")
-    ));
+    for x in sobre(e) {
+        linha(format!("- {}", md(&x)));
+    }
+    linha(format!("- {}: {}\n", t("inicio"), e.inicio.format("%Y-%m-%d %H:%M")));
 
     let r = p.resumo();
     linha(format!(
@@ -129,7 +113,7 @@ pub fn markdown(p: &Produto) -> String {
             let divergiu = j.votos.iter().any(|v| v.voto == Escolha::Refuta);
             linha(format!("### {}. {}\n", j.achado.id, md(&d.titulo)));
             linha(format!(
-                "**{}** · {} · {}{}{}{}\n",
+                "**{}** · {} · {}{}{}{}{}\n",
                 j.severidade.map_or("?", sev),
                 d.cwe,
                 codigo(&format!("{}:{}", d.arquivo, d.linha)),
@@ -137,6 +121,10 @@ pub fn markdown(p: &Produto) -> String {
                     String::new()
                 } else {
                     format!(" · {}", codigo(&d.simbolo))
+                },
+                match nomes([&d.especialista], &e.idioma) {
+                    n if n.is_empty() => n,
+                    n => format!(" · {n}"),
                 },
                 selo(&j.achado.id),
                 if divergiu {
@@ -270,7 +258,11 @@ pub fn markdown(p: &Produto) -> String {
         linha(format!("**{}**\n", t("examinado")));
         for x in &c.examinado {
             let caminhos: Vec<_> = x.caminhos.iter().map(|c| codigo(c)).collect();
-            linha(format!("- {}: {}", md(&x.area), caminhos.join(", ")));
+            let quem = match nomes(&x.especialistas, &e.idioma) {
+                n if n.is_empty() => n,
+                n => format!(" ({n})"),
+            };
+            linha(format!("- {}{quem}: {}", md(&x.area), caminhos.join(", ")));
         }
         linha(String::new());
     }
@@ -281,11 +273,7 @@ pub fn markdown(p: &Produto) -> String {
         }
         linha(String::new());
     }
-    let descartados = p
-        .sem_ancora
-        .iter()
-        .map(|x| format!("{}, {}:{}: {}", t("descartado"), x.arquivo, x.linha, x.motivo));
-    let limites: Vec<String> = c.limites.iter().cloned().chain(descartados).collect();
+    let limites = limites(p);
     for (titulo, lista) in [(t("limites"), &limites), (t("duvidas"), &c.duvidas)] {
         if !lista.is_empty() {
             linha(format!("**{titulo}**\n"));
@@ -296,6 +284,43 @@ pub fn markdown(p: &Produto) -> String {
         }
     }
     s.join("\n")
+}
+
+/// O que foi varrido, uma informação por linha, sem marcação.
+pub(crate) fn sobre(e: &Execucao) -> Vec<String> {
+    let t = |chave: &str| idioma::t(chave, &e.idioma);
+    let alvo = match (e.modo, e.escopo.as_str()) {
+        (Modo::Diff, _) => format!("{} {}", t("mudancas_desde"), e.base.as_deref().unwrap_or("?")),
+        (_, ".") => t("tudo").into(),
+        (_, escopo) => escopo.into(),
+    };
+    let commit = e.commit.as_ref().map_or(t("sem_git").to_string(), |c| {
+        format!("{} {}", t("commit"), &c[..c.len().min(12)])
+    });
+    vec![
+        format!("{alvo} ({}, {})", e.modo, e.nivel),
+        if e.alteracoes_locais {
+            format!("{commit}, {}", t("locais"))
+        } else {
+            commit
+        },
+    ]
+}
+
+/// O que limitou a varredura, com os candidatos que não existiam no código.
+pub(crate) fn limites(p: &Produto) -> Vec<String> {
+    let descartado = idioma::t("descartado", &p.execucao.idioma);
+    let descartados = p
+        .sem_ancora
+        .iter()
+        .map(|x| format!("{descartado}, {}:{}: {}", x.arquivo, x.linha, x.motivo));
+    p.cobertura.limites.iter().cloned().chain(descartados).collect()
+}
+
+/// Os nomes dos especialistas, separados por vírgula.
+fn nomes<'a>(ids: impl IntoIterator<Item = &'a String>, idioma: &str) -> String {
+    let nomes: Vec<_> = ids.into_iter().filter_map(|i| Some(por_id(i)?.nome(idioma))).collect();
+    nomes.join(", ")
 }
 
 fn votos(j: &Julgado, idioma: &str) -> String {
@@ -326,43 +351,14 @@ fn votos(j: &Julgado, idioma: &str) -> String {
     s
 }
 
-const ESTILO: &str = include_str!("relatorio.css");
-
-pub fn html(markdown: &str, idioma: &str) -> String {
-    use pulldown_cmark::{Event, Options, Parser};
-    // O Markdown já vem escapado. Descartar HTML cru é a segunda barreira.
-    let eventos = Parser::new_ext(markdown, Options::ENABLE_TABLES)
-        .filter(|e| !matches!(e, Event::Html(_) | Event::InlineHtml(_)));
-    let mut corpo = String::new();
-    pulldown_cmark::html::push_html(&mut corpo, eventos);
-    let lingua: String = idioma
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
-    format!(
-        "<!doctype html>\n<html lang=\"{lingua}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n<title>{}</title>\n<style>{ESTILO}</style>\n</head>\n<body>\n<main>\n{corpo}</main>\n</body>\n</html>\n",
-        crate::idioma::t("titulo", idioma)
-    )
-}
-
 #[cfg(test)]
 mod testes {
     use super::*;
 
     #[test]
     fn texto_do_modelo_nao_vira_marcacao() {
-        let ataque = "<img src=x onerror=alert(1)> [clique](javascript:alert(1)) | `a`";
-        let texto = format!(
-            "# T\n\n{}\n\n{}\n\n| a |\n| --- |\n| {} |\n",
-            md(ataque),
-            codigo(ataque),
-            codigo(ataque)
-        );
-        let h = html(&texto, "pt\"><script>");
-        assert!(
-            !h.contains("<img") && !h.contains("<a ") && !h.contains("<script"),
-            "{h}"
-        );
-        assert_eq!(h.matches("<td>").count(), 1);
+        let ataque = "<img src=x> [clique](javascript:alert(1)) | `a`";
+        assert_eq!(md(ataque), r"\<img src=x\> \[clique\](javascript:alert(1)) \| \`a\`");
+        assert_eq!(codigo("a `b` | c"), "`` a `b` ¦ c ``");
     }
 }
