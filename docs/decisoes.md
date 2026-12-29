@@ -19,7 +19,9 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 | V11 | Vários projetos por agendamento |
 | V12 | Token do GitHub como opção ao `gh` |
 | V13 | Análise em paralelo, com a quantidade configurável |
-| V14 | Navegação pelas setas |
+| V14 | Navegação pelas setas: entrou na 0.8 e saiu na 0.9, a seu pedido |
+| V15 | Voltar e avançar como no Chrome |
+| V16 | Barra de progresso geral e de cada projeto |
 
 ## Decididas pela IA, para você revisar
 
@@ -132,4 +134,14 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 - **Por quê não no Rodar agora:** quem clica quer uma análise nova, e outra passada do modelo pode achar o que a primeira não achou.
 - **O que se perde:** essa segunda chance, nos horários. Dá para desligar em cada agendamento.
 - **O relatório diz** quando os achados vieram de uma execução anterior, e de qual.
+- **Situação:** em vigor.
+
+### A21. A barra conta etapas vencidas, e não prevê tempo
+- **Por quê:** o total de chamadas só se sabe aos poucos, e a duração de cada uma varia demais para prometer um horário. Cada etapa ocupa uma faixa fixa (conferir até 5%, mapear até 15%, procurar até 75%, contestar até 99%) e, dentro dela, a barra anda com o que terminou de verdade.
+- **Geral:** a média dos projetos, cada um com o mesmo peso. Um que falhou ou foi parado conta como vencido.
+- **Limite:** projetos grandes demoram mais e pesam igual. As faixas são um palpite: falta medir com uso real.
+- **Situação:** em vigor.
+
+### A22. As setas saíram também do `relatorio.html`
+- **Por quê:** o pedido foi excluir a navegação por setas, e ter um comportamento no app e outro no arquivo confundiria. Ficou só a `/`, que leva à pesquisa.
 - **Situação:** em vigor.

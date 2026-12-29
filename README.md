@@ -92,7 +92,7 @@ O `relatorio.html` é um arquivo só e funciona sem internet. No app, **Abrir no
 ![O relatorio.html, com dados de exemplo](docs/prints/relatorio-html.png)
 
 - **Panorama:** quanto há em aberto, a evolução entre execuções, em que pastas os problemas estão e quais pacotes atualizar. Um clique em qualquer número filtra a lista, e uma coluna da evolução abre o relatório daquele dia.
-- **Leitura lado a lado:** a lista à esquerda e o item inteiro à direita. As setas andam pela lista.
+- **Leitura lado a lado:** a lista à esquerda e o item inteiro à direita.
 - **Pesquisa** em tudo: título, arquivo, CWE, CVE, pacote, cenário, código e evidência. Não liga para acento nem maiúscula, e diz onde achou. A tecla `/` leva à busca.
 - **Filtros** por situação, severidade, tipo, especialista, pasta e "só os novos", e agrupamento por arquivo, pasta, especialista ou pacote. Eles ficam no endereço: recarregar não os perde.
 - **Cada item** traz o cenário, o código em volta, o caminho do ataque, por que tem aquela severidade, a recomendação e os votos. Dá para abrir a linha no VS Code e copiar o comando de correção.
@@ -134,15 +134,16 @@ Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, 
 - **Rodar os que faltam:** depois de parar, de uma falha ou de o app fechar no meio, só os projetos que não terminaram rodam de novo. Eles usam a configuração atual do agendamento.
 - **Código igual não gasta IA de novo:** nos horários, se nem o commit nem as opções mudaram em 30 dias, os achados da IA são reaproveitados. Segredos e dependências são conferidos sempre. **Rodar agora** faz tudo de novo.
 
-### Teclado
+### Progresso
 
-| Tecla | O que faz |
-| --- | --- |
-| `↑` `↓` | andam pelas listas, pelos itens do relatório e pela lateral |
-| `→` ou `Enter` | abre |
-| `←` ou `Esc` | fecha o item ou volta |
-| `Home` `End` | primeiro e último |
-| `/` | vai à pesquisa; dela, `↓` desce para os resultados |
+- **Geral:** a média dos projetos do lote. Aparece no job, na lista, na barra de título e ao passar o mouse no ícone da bandeja.
+- **De cada projeto:** a etapa e quantos agentes já terminaram nela, como em "Procurando falhas: 4 de 18".
+
+A porcentagem mede etapas vencidas, e não tempo: o total de chamadas só se conhece no caminho, e um agente pode levar minutos sem a barra andar.
+
+### Voltar e avançar
+
+Como num navegador: as setas na barra de título, `Alt+←` e `Alt+→`, ou os botões laterais do mouse. A tela volta como estava, com os filtros do relatório, a rolagem e o que você escreveu num formulário. No relatório, `/` leva à pesquisa.
 
 Quem conversa com o modelo é o [semantic-kernel-rs](https://github.com/LucasDiasJorge/semantic-kernel-rs).
 

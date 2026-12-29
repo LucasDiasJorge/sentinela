@@ -21,7 +21,8 @@ Encontrar vulnerabilidades no código com agentes de IA, de dois jeitos que usam
 | Vários projetos | Um agendamento com várias pastas, um job por projeto e um relatório que reúne todos |
 | Análise em paralelo e configurável | Projetos e agentes ao mesmo tempo, com ajuste durante a execução |
 | Análise mais rápida | Além do paralelo: rodar só os que faltam e não repetir a IA em código igual |
-| Navegar com as setas | Listas, relatório e lateral |
+| Voltar e avançar como no Chrome | Barra de título, `Alt+←` e `Alt+→`, botões laterais do mouse |
+| Barra de progresso | A geral, do lote, e a de cada projeto |
 | App mais especialista | Dez roteiros por assunto, usados pelo app e pelo `/security` |
 | Provedor, modelo e esforço | `semantic-kernel-rs`, com os motores Claude Code e Copilot |
 
