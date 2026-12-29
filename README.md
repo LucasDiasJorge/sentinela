@@ -102,6 +102,23 @@ No app, a página do job tem a mesma pesquisa, os mesmos filtros e os mesmos ite
 
 ![Relatório de um job no app, com dados de exemplo](docs/prints/relatorio.png)
 
+**Em Downloads:** o app guarda uma cópia de cada relatório, inclusive dos que já existiam. **Abrir pasta**, no job, leva a ela.
+
+```text
+Downloads\Sentinela\
+  Tax\                          o agendamento
+    2026-12-29 15h40\           a execução
+      Relatório geral.html
+      Projetos\
+        boleto-api.html
+        notas-api.html
+```
+
+- A cópia é para guardar ou mandar a alguém. Ela não leva o caminho das pastas da sua máquina, e por isso não abre o código no VS Code. **Abrir no navegador** usa o original, que abre.
+- Ela descreve falhas do seu código: cuidado com quem recebe.
+- Apagar a pasta não apaga o histórico, e o app não a recria sozinho. **Abrir pasta** refaz a daquele job.
+- Para desligar: **Ajustes › Relatórios**.
+
 Relatórios de versões passadas ganham a página nova quando você os abre pelo app. Pelo terminal, `sentinela html` refaz todos os do repositório.
 
 ## Agendado
@@ -176,6 +193,7 @@ sentinela doctor
 | --- | --- |
 | Relatórios (`.html`, `.md`, `.sarif`, `.json`) e patches | `.sentinela/execucoes/` do repositório analisado, ignorado pelo git |
 | Riscos aceitos e modelo de ameaças | `.sentinela/` do repositório, para versionar |
+| Cópias dos relatórios | `Downloads\Sentinela` |
 | Agendamentos, histórico, relatórios reunidos e instalador baixado | `%LOCALAPPDATA%\Sentinela` |
 
 ## Antes de confiar

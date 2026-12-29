@@ -22,6 +22,7 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 | V14 | Navegação pelas setas: entrou na 0.8 e saiu na 0.9, a seu pedido |
 | V15 | Voltar e avançar como no Chrome |
 | V16 | Barra de progresso geral e de cada projeto |
+| V17 | Relatórios organizados numa pasta em Downloads |
 
 ## Decididas pela IA, para você revisar
 
@@ -144,4 +145,11 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 
 ### A22. As setas saíram também do `relatorio.html`
 - **Por quê:** o pedido foi excluir a navegação por setas, e ter um comportamento no app e outro no arquivo confundiria. Ficou só a `/`, que leva à pesquisa.
+- **Situação:** em vigor.
+
+### A23. Em Downloads fica uma cópia, e não o original
+- **Por quê:** a comparação com a execução anterior, o `/security fix` e a abertura do código no VS Code leem o original dentro do repositório. Mudá-lo de lugar quebraria os três.
+- **Organização:** agendamento, data e, com mais de um projeto, a pasta `Projetos`. O geral fica sozinho em cima, para não se perder entre os outros.
+- **Sem caminhos da máquina:** a cópia é a que se manda para alguém.
+- **Ligada por padrão**, e copia também os relatórios que já existiam. O que você apagar de lá não volta sozinho.
 - **Situação:** em vigor.
