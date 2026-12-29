@@ -17,7 +17,7 @@ use crate::repo::{gravar_json, ler_json, sha256};
 use crate::varredura::{varrer, Fabrica, Gasto};
 
 /// Quantos jobs ficam no histórico.
-const MAXIMO_DE_JOBS: usize = 200;
+const MAXIMO_DE_JOBS: usize = 500;
 /// Quantas linhas do log ficam em cada job.
 const MAXIMO_DO_LOG: usize = 300;
 
@@ -37,6 +37,9 @@ pub enum Estado {
 pub struct Job {
     pub id: String,
     pub agenda: String,
+    /// Igual nos jobs disparados juntos por um agendamento com vários projetos.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lote: String,
     pub nome: String,
     /// Disparado pelo relógio, e não pelo botão.
     pub agendado: bool,
@@ -56,7 +59,32 @@ pub struct Job {
 #[derive(Clone, Debug)]
 pub struct Aviso {
     pub job: Job,
+    /// Num lote, só o último job avisa, e por todos.
     pub mostrar: bool,
+    pub projetos: usize,
+    /// A soma dos que terminaram.
+    pub resumo: Resumo,
+    /// O nome da pasta de cada um que falhou.
+    pub falharam: Vec<String>,
+}
+
+impl Job {
+    fn ativo(&self) -> bool {
+        matches!(self.estado, Estado::Fila | Estado::Rodando)
+    }
+
+    /// `id` é o do job ou o do lote dele.
+    fn e(&self, id: &str) -> bool {
+        self.id == id || (!self.lote.is_empty() && self.lote == id)
+    }
+
+    pub fn projeto(&self) -> String {
+        let nome = self.tarefa.pasta.file_name();
+        nome.map_or_else(
+            || self.tarefa.pasta.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    }
 }
 
 struct Dentro {
@@ -106,7 +134,7 @@ impl Servico {
             }),
         };
         for j in &mut jobs {
-            if matches!(j.estado, Estado::Fila | Estado::Rodando) {
+            if j.ativo() {
                 j.estado = Estado::Interrompido;
                 j.fim = j.fim.or(Some(Local::now()));
                 s.gravar_job(j)?;
@@ -138,6 +166,13 @@ impl Servico {
             .ok_or_else(|| regra!("esse job não existe mais"))
     }
 
+    /// Os jobs de um lote, na ordem em que rodam. Vazio se não for um lote.
+    pub fn lote(&self, id: &str) -> Vec<Job> {
+        let d = self.dentro.lock().unwrap();
+        let do_lote = |j: &&Job| !j.lote.is_empty() && j.lote == id;
+        d.jobs.iter().rev().filter(do_lote).cloned().collect()
+    }
+
     pub fn mudar_config(&self, f: impl FnOnce(&mut Config) -> Resultado<()>) -> Resultado<Config> {
         let nova = {
             let mut d = self.dentro.lock().unwrap();
@@ -152,6 +187,7 @@ impl Servico {
     }
 
     pub fn salvar_agenda(&self, mut a: Agenda) -> Resultado<Config> {
+        a.sem_repetidos();
         a.conferir()?;
         a.nome = a.nome.trim().to_string();
         // Mudar o horário não dispara o que já passou.
@@ -200,32 +236,44 @@ impl Servico {
             .ok_or_else(|| regra!("\"{}\" já está na fila ou rodando", a.nome))
     }
 
+    /// Um job por projeto. Devolve o id do primeiro.
     fn enfileirar(&self, a: &Agenda, agendado: bool) -> Resultado<Option<String>> {
-        let job = Job {
-            id: novo_id(&a.id),
-            agenda: a.id.clone(),
-            nome: a.nome.clone(),
-            agendado,
-            tarefa: a.tarefa.clone(),
-            estado: Estado::Fila,
-            criado: Local::now(),
-            inicio: None,
-            fim: None,
-            erro: None,
-            resumo: None,
-            gasto: Gasto::default(),
-            relatorio: None,
-            log: vec![],
+        let tarefas = a.tarefas();
+        let lote = if tarefas.len() > 1 {
+            novo_id(&format!("lote {}", a.id))
+        } else {
+            String::new()
         };
+        let jobs: Vec<Job> = tarefas
+            .into_iter()
+            .map(|tarefa| Job {
+                id: novo_id(&format!("{} {}", a.id, tarefa.pasta.display())),
+                agenda: a.id.clone(),
+                lote: lote.clone(),
+                nome: a.nome.clone(),
+                agendado,
+                tarefa,
+                estado: Estado::Fila,
+                criado: Local::now(),
+                inicio: None,
+                fim: None,
+                erro: None,
+                resumo: None,
+                gasto: Gasto::default(),
+                relatorio: None,
+                log: vec![],
+            })
+            .collect();
         {
             let mut d = self.dentro.lock().unwrap();
-            let ocupado = |j: &Job| j.agenda == a.id && matches!(j.estado, Estado::Fila | Estado::Rodando);
-            if d.jobs.iter().any(ocupado) {
+            if d.jobs.iter().any(|j| j.agenda == a.id && j.ativo()) {
                 return Ok(None);
             }
-            self.gravar_job(&job)?;
-            d.fila.push_back(job.id.clone());
-            d.jobs.insert(0, job.clone());
+            for job in &jobs {
+                self.gravar_job(job)?;
+                d.fila.push_back(job.id.clone());
+                d.jobs.insert(0, job.clone());
+            }
             while d.jobs.len() > MAXIMO_DE_JOBS {
                 if let Some(velho) = d.jobs.pop() {
                     let _ = std::fs::remove_file(self.arquivo_do_job(&velho.id));
@@ -233,7 +281,7 @@ impl Servico {
             }
         }
         (self.ao_mudar)();
-        Ok(Some(job.id))
+        Ok(jobs.into_iter().next().map(|j| j.id))
     }
 
     /// Confere o relógio: põe na fila o que venceu.
@@ -263,10 +311,7 @@ impl Servico {
     /// Dá para reiniciar o app agora? Nada na fila e nenhum horário nos próximos minutos.
     pub fn livre(&self, agora: DateTime<Local>) -> bool {
         let d = self.dentro.lock().unwrap();
-        let ocupado = d
-            .jobs
-            .iter()
-            .any(|j| matches!(j.estado, Estado::Fila | Estado::Rodando));
+        let ocupado = d.jobs.iter().any(Job::ativo);
         let logo = agora + chrono::Duration::minutes(3);
         let vem_ai = d
             .config
@@ -276,18 +321,20 @@ impl Servico {
         !ocupado && (d.config.pausado || !vem_ai)
     }
 
-    /// Para o job que está rodando ou tira da fila o que espera.
+    /// Para um job ou o lote inteiro: o que roda é interrompido, e o que espera sai da fila.
     pub fn parar(&self, id: &str) {
         {
-            let mut d = self.dentro.lock().unwrap();
-            if let Some((_, c)) = d.atual.as_ref().filter(|(atual, _)| atual == id) {
-                c.parar();
-            } else if d.fila.iter().any(|f| f == id) {
-                d.fila.retain(|f| f != id);
-                if let Some(j) = d.jobs.iter_mut().find(|j| j.id == id) {
-                    j.estado = Estado::Parado;
-                    j.fim = Some(Local::now());
-                    let _ = self.gravar_job(j);
+            let mut guarda = self.dentro.lock().unwrap();
+            let d = &mut *guarda;
+            for j in d.jobs.iter_mut().filter(|j| j.e(id) && j.ativo()) {
+                match &d.atual {
+                    Some((atual, c)) if *atual == j.id => c.parar(),
+                    _ => {
+                        d.fila.retain(|f| *f != j.id);
+                        j.estado = Estado::Parado;
+                        j.fim = Some(Local::now());
+                        let _ = self.gravar_job(j);
+                    }
                 }
             }
         }
@@ -307,20 +354,29 @@ impl Servico {
         ids.iter().for_each(|i| self.parar(i));
     }
 
+    /// Apaga do histórico um job ou o lote inteiro. Os relatórios ficam nos repositórios.
     pub fn apagar_job(&self, id: &str) -> Resultado<()> {
         {
             let mut d = self.dentro.lock().unwrap();
-            let ativo = |j: &Job| j.id == id && matches!(j.estado, Estado::Fila | Estado::Rodando);
-            if d.jobs.iter().any(ativo) {
+            if d.jobs.iter().any(|j| j.e(id) && j.ativo()) {
                 return Err(regra!("pare o job antes de apagar"));
             }
-            if d.jobs.iter().any(|j| j.id == id) {
-                std::fs::remove_file(self.arquivo_do_job(id))?;
-                d.jobs.retain(|j| j.id != id);
+            for j in d.jobs.iter().filter(|j| j.e(id)) {
+                std::fs::remove_file(self.arquivo_do_job(&j.id))?;
+            }
+            let era_lote = d.jobs.iter().any(|j| j.id != id && j.e(id));
+            d.jobs.retain(|j| !j.e(id));
+            if era_lote {
+                let _ = std::fs::remove_file(self.arquivo_do_lote(id));
             }
         }
         (self.ao_mudar)();
         Ok(())
+    }
+
+    /// Onde fica o HTML que reúne os projetos de um lote.
+    pub fn arquivo_do_lote(&self, id: &str) -> PathBuf {
+        self.dados.join("reunidos").join(format!("{id}.html"))
     }
 
     /// Roda o próximo da fila até o fim. `None` se ela está vazia.
@@ -359,7 +415,6 @@ impl Servico {
         }))
         .unwrap_or_else(|_| Err(regra!("erro interno na varredura")));
 
-        let avisar = self.config().avisar;
         let pronto = {
             let mut d = self.dentro.lock().unwrap();
             d.atual = None;
@@ -382,14 +437,31 @@ impl Servico {
             j.clone()
         };
         (self.ao_mudar)();
-        let novos = pronto.resumo.is_some_and(|r| r.novos > 0);
-        let mostrar = pronto.estado != Estado::Parado
-            && match avisar {
+        Some(self.aviso(pronto))
+    }
+
+    fn aviso(&self, job: Job) -> Aviso {
+        let mut jobs = self.lote(&job.lote);
+        if jobs.is_empty() {
+            jobs.push(job.clone());
+        }
+        let com = |e: Estado| jobs.iter().filter(move |j| j.estado == e);
+        let resumo: Resumo = com(Estado::Concluido).filter_map(|j| j.resumo).sum();
+        let falharam: Vec<String> = com(Estado::Falhou).map(Job::projeto).collect();
+        let acabou = !jobs.iter().any(Job::ativo) && jobs.iter().any(|j| j.estado != Estado::Parado);
+        let mostrar = acabou
+            && match self.config().avisar {
                 Avisar::Nunca => false,
                 Avisar::Sempre => true,
-                Avisar::Novos => novos || pronto.estado == Estado::Falhou,
+                Avisar::Novos => resumo.novos > 0 || !falharam.is_empty(),
             };
-        Some(Aviso { job: pronto, mostrar })
+        Aviso {
+            job,
+            mostrar,
+            projetos: jobs.len(),
+            resumo,
+            falharam,
+        }
     }
 
     fn registrar(&self, id: &str, linha: &str) {

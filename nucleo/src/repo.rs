@@ -137,6 +137,69 @@ impl Repo {
     }
 }
 
+/// Os projetos que uma pasta escolhida representa: ela mesma, ou, se ela só guarda
+/// repositórios (como `C:\\projetos`), cada um deles.
+pub fn projetos_em(pasta: &Path) -> Vec<PathBuf> {
+    const FUNDO: usize = 3;
+    const MAXIMO: usize = 100;
+    let pula = |nome: &str| nome.starts_with('.') || ["node_modules", "target", "bin", "obj", "vendor"].contains(&nome);
+    let da_pasta = || vec![pasta.to_path_buf()];
+    if git(pasta, &["rev-parse", "--show-toplevel"]).is_ok() {
+        return da_pasta();
+    }
+    let mut achados = vec![];
+    let mut nivel = vec![pasta.to_path_buf()];
+    for _ in 0..FUNDO {
+        let mut proximo = vec![];
+        for p in nivel {
+            let Ok(itens) = std::fs::read_dir(&p) else { continue };
+            for i in itens.flatten() {
+                // Um link pode apontar para cima e dar voltas.
+                let e_pasta = i.file_type().is_ok_and(|t| t.is_dir());
+                if !e_pasta || pula(&i.file_name().to_string_lossy()) {
+                    continue;
+                }
+                // Em um worktree ou submódulo, `.git` é um arquivo.
+                if i.path().join(".git").exists() {
+                    achados.push(i.path());
+                } else {
+                    proximo.push(i.path());
+                }
+            }
+        }
+        nivel = proximo;
+    }
+    achados.sort();
+    achados.truncate(MAXIMO);
+    if achados.is_empty() {
+        da_pasta()
+    } else {
+        achados
+    }
+}
+
+/// Um nome curto para cada pasta. Duas com o mesmo nome ganham o da pasta de cima.
+pub fn nomes_dos_projetos(pastas: &[PathBuf]) -> Vec<String> {
+    let parte = |p: &Path, n: usize| {
+        p.ancestors()
+            .nth(n)
+            .and_then(Path::file_name)
+            .map_or(String::new(), |x| x.to_string_lossy().into_owned())
+    };
+    let curtos: Vec<String> = pastas.iter().map(|p| parte(p, 0)).collect();
+    pastas
+        .iter()
+        .zip(&curtos)
+        .map(|(p, nome)| {
+            let repetido = curtos.iter().filter(|c| *c == nome).count() > 1;
+            match parte(p, 1) {
+                cima if repetido && !cima.is_empty() => format!("{nome} ({cima})"),
+                _ => nome.clone(),
+            }
+        })
+        .collect()
+}
+
 /// O conteúdo de um arquivo de texto. `None` para binário, grande demais ou ilegível.
 pub fn ler_texto(caminho: &Path) -> Option<String> {
     if std::fs::metadata(caminho).ok()?.len() > TAMANHO_MAXIMO {
@@ -198,4 +261,46 @@ pub fn gravar(caminho: &Path, texto: &str) -> Resultado<()> {
 
 pub fn gravar_json(caminho: &Path, dado: &impl Serialize) -> Resultado<()> {
     gravar(caminho, &(serde_json::to_string_pretty(dado)? + "\n"))
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn pasta_que_so_guarda_repositorios_vira_os_repositorios() {
+        let t = tempfile::tempdir().unwrap();
+        let raiz = dunce::canonicalize(t.path()).unwrap();
+        for r in [
+            "b",
+            "a",
+            "cliente/api",
+            "a/dentro",
+            "node_modules/x",
+            "um/dois/tres/fundo",
+        ] {
+            std::fs::create_dir_all(raiz.join(r)).unwrap();
+            git(&raiz.join(r), &["init", "-q"]).unwrap();
+        }
+        let achados = projetos_em(&raiz);
+        let nomes: Vec<_> = achados
+            .iter()
+            .map(|p| com_barra(p.strip_prefix(&raiz).unwrap()))
+            .collect();
+        assert_eq!(
+            nomes,
+            ["a", "b", "cliente/api"],
+            "sem descer num repositório nem em dependências"
+        );
+        assert_eq!(projetos_em(&raiz.join("a")), [raiz.join("a")]);
+        let vazia = raiz.join("vazia");
+        std::fs::create_dir(&vazia).unwrap();
+        assert_eq!(projetos_em(&vazia), std::slice::from_ref(&vazia));
+    }
+
+    #[test]
+    fn projetos_de_mesmo_nome_levam_a_pasta_de_cima() {
+        let p = ["/x/loja/api", "/x/portal", "/x/banco/api"].map(PathBuf::from);
+        assert_eq!(nomes_dos_projetos(&p), ["api (loja)", "portal", "api (banco)"]);
+    }
 }

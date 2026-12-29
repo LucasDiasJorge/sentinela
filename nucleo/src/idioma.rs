@@ -482,6 +482,31 @@ const TEXTOS: &[(&str, [&str; 3])] = &[
     ),
     ("sim", ["sim", "yes", "sí"]),
     ("nao", ["não", "no", "no"]),
+    ("n_projetos", ["{n} projetos", "{n} projects", "{n} proyectos"]),
+    ("projeto", ["Projeto", "Project", "Proyecto"]),
+    ("projetos", ["Projetos", "Projects", "Proyectos"]),
+    (
+        "todos_projetos",
+        ["Todos os projetos", "All projects", "Todos los proyectos"],
+    ),
+    ("por_projeto", ["Por projeto", "By project", "Por proyecto"]),
+    (
+        "sem_resultado",
+        [
+            "a varredura não terminou",
+            "the scan did not finish",
+            "el análisis no terminó",
+        ],
+    ),
+    ("nao_terminou", ["não terminou", "did not finish", "no terminó"]),
+    (
+        "mais_projetos",
+        ["e mais {n} projetos", "and {n} more projects", "y {n} proyectos más"],
+    ),
+    (
+        "abrir_o_dele",
+        ["abrir o relatório dele", "open its report", "abrir su informe"],
+    ),
 ];
 
 /// Todos os textos num idioma, para a tela do relatório.

@@ -7,12 +7,18 @@
   const repositorio = /^(.*)\/\.sentinela\/execucoes\/[^/]+\/[^/]+$/.exec(location.pathname)?.[1];
   // Fora de lá (anexado num e-mail, por exemplo), não há código nem outras execuções por perto.
   const emCasa = repositorio !== undefined && location.protocol === "file:";
+  // `C:/projetos/a` ou `/home/ana/a`, com cada parte escapada.
+  const endereco = (caminho) => caminho.replace(/^\/?/, "/").split("/").map((p) => (/^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p))).join("/");
+  const local = location.protocol === "file:";
   const acoes = {
     pagina: true,
+    dele: (projeto) => (local ? `file://${endereco(projeto.relatorio)}` : null),
     vizinho: (pasta) => (emCasa ? `../${encodeURIComponent(pasta)}/relatorio.html` : null),
     link: (texto, url) => h("a", { href: url, target: "_blank", rel: "noreferrer" }, texto),
-    codigo: (arquivo, linha, texto, classe = "botao secundario pequeno") => emCasa &&
-      h("a", { class: classe, href: `vscode://file${repositorio}/${arquivo.split("/").map(encodeURIComponent).join("/")}:${linha}` }, texto),
+    codigo: (arquivo, linha, texto, classe = "botao secundario pequeno", projeto = undefined) => {
+      const raiz = projeto ? local && endereco(projeto.raiz) : emCasa && repositorio;
+      return raiz !== false && h("a", { class: classe, href: `vscode://file${raiz}/${arquivo.split("/").map(encodeURIComponent).join("/")}:${linha}` }, texto);
+    },
   };
   const quando = new Date(dados.inicio);
   const formato = { dateStyle: "long", timeStyle: "short" };

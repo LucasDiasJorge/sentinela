@@ -26,11 +26,12 @@ const segmentado = (rotulo, atual, opcoes, aoEscolher) =>
     h("button", { type: "button", class: v === atual ? "escolhido" : "", "aria-pressed": String(v === atual), onclick: () => aoEscolher(v) }, nome)));
 const cartao = (titulo, ...filhos) => h("section", { class: "cartao" }, titulo && h("h2", {}, titulo), filhos);
 
-/** Os ícones do Crivo, e mais três no mesmo traço. */
+/** Os ícones do Crivo, e mais quatro no mesmo traço. */
 const ICONES = {
   visao: ["M5 4.5h14v15H5z", "M8.5 9h7", "M8.5 12.5h7", "M8.5 16h4"],
   ajustes: ["M4 8h9", "M17 8h3", "M15 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4z", "M4 16h3", "M11 16h9", "M9 14a2 2 0 1 0 0 4a2 2 0 1 0 0-4z"],
   mais: ["M12 5v14", "M5 12h14"],
+  tirar: ["M6.5 6.5l11 11", "M17.5 6.5l-11 11"],
   aparencia: ["M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z", "M12 4v16", "M12 8h4.5", "M12 12h8", "M12 16h4.5"],
   relogio: ["M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z", "M12 7.5V12l3 2"],
   // 10×10, na barra de título

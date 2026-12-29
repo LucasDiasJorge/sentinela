@@ -1,6 +1,6 @@
 // O panorama do relatorio.html: quanto há, se melhorou, onde está e o que atualizar.
 "use strict";
-function montarPanorama({ dados, t, data, itens, pacotes, comAlvo, graus, filtrar, vizinho }) {
+function montarPanorama({ dados, t, data, itens, pacotes, comAlvo, graus, filtrar, vizinho, dele }) {
   const bloco = (titulo, sub, ...filhos) => h("section", {}, h("h2", {}, titulo, sub && h("small", {}, sub)), filhos);
   const total = (r) => GRAUS.reduce((n, g) => n + r[g], 0);
 
@@ -31,26 +31,37 @@ function montarPanorama({ dados, t, data, itens, pacotes, comAlvo, graus, filtra
       h("p", { class: "legenda" }, GRAUS.map((g) => h("span", {}, h("i", { class: g }), t(g)))));
   }
 
-  /** Pasta × severidade. Cada número filtra a lista. */
+  /** Pasta ou projeto × severidade. Cada número filtra a lista. */
   function onde() {
-    const linhas = new Map();
+    const projetos = dados.projetos ?? [];
+    const varios = projetos.length > 1;
+    const vazia = (nome) => ({ nome, critical: 0, high: 0, medium: 0, low: 0 });
+    // Um projeto sem nada, ou que não terminou, também aparece.
+    const linhas = new Map(projetos.map((p) => [p.nome, { ...vazia(p.nome), projeto: p }]));
     for (const x of itens) {
-      const l = linhas.get(x.pasta) ?? { pasta: x.pasta, critical: 0, high: 0, medium: 0, low: 0 };
-      if (x.severidade) l[x.severidade]++;
-      linhas.set(x.pasta, l);
+      const nome = varios ? x.doProjeto : x.pasta;
+      if (!linhas.has(nome)) linhas.set(nome, vazia(nome));
+      if (x.severidade) linhas.get(nome)[x.severidade]++;
     }
     if (!linhas.size) return null;
+    const cabem = varios ? 7 : 5;
     const peso = (l) => [l.critical, l.high, l.medium, l.low];
     const ordem = [...linhas.values()].sort((a, b) => peso(b).reduce((r, v, i) => r || v - peso(a)[i], 0));
-    const resto = ordem.length - 5;
-    const ir = (texto, filtro, props = {}) => h("button", { type: "button", onclick: () => filtrar(filtro), ...props }, texto);
-    return bloco(t("onde"), null, h("table", {},
+    const resto = ordem.length - cabem;
+    const filtro = (l) => (varios ? { projeto: l.nome } : { pasta: l.nome });
+    const ir = (texto, novo, props = {}) => h("button", { type: "button", onclick: () => filtrar(novo), ...props }, texto);
+    const linha = (l) => {
+      const nome = l.nome === "." ? t("raiz") : l.nome;
+      const href = l.projeto?.relatorio && dele(l.projeto);
+      const semResultado = l.projeto && !l.projeto.relatorio;
+      return h("tr", {}, h("th", { scope: "row" }, h("span", {}, ir(nome, filtro(l), { class: varios ? "" : "mono", title: nome }), href && h("a", { href, title: t("abrir_o_dele"), "aria-label": `${nome}: ${t("abrir_o_dele")}` }, "↗"))),
+        semResultado ? h("td", { colspan: 4, title: l.projeto.erro }, selo(t("nao_terminou"), "aviso"))
+          : GRAUS.map((g) => h("td", {}, l[g] ? ir(String(l[g]), { ...filtro(l), graus: [g] }, { class: `n ${g}`, "aria-label": `${nome}, ${t(g)}: ${l[g]}` }) : h("span", { class: "zero" }, "0"))));
+    };
+    return bloco(t(varios ? "projetos" : "onde"), null, h("table", {},
       h("thead", {}, h("tr", {}, h("th", {}), GRAUS.map((g) => h("th", { scope: "col" }, t(g))))),
-      h("tbody", {}, ordem.slice(0, 5).map((l) => {
-        const nome = l.pasta === "." ? t("raiz") : l.pasta;
-        return h("tr", {}, h("th", { scope: "row" }, ir(nome, { pasta: l.pasta }, { class: "mono", title: nome })),
-          GRAUS.map((g) => h("td", {}, l[g] ? ir(String(l[g]), { pasta: l.pasta, graus: [g] }, { class: `n ${g}`, "aria-label": `${nome}, ${t(g)}: ${l[g]}` }) : h("span", { class: "zero" }, "0"))));
-      }))), resto > 0 && h("p", { class: "pequeno-texto" }, t("mais_pastas", { n: resto })));
+      h("tbody", {}, ordem.slice(0, cabem).map(linha))),
+    resto > 0 && h("p", { class: "pequeno-texto" }, t(varios ? "mais_projetos" : "mais_pastas", { n: resto })));
   }
 
   /** Um pacote costuma ter vários avisos, e uma atualização só resolve todos. */
@@ -66,5 +77,7 @@ function montarPanorama({ dados, t, data, itens, pacotes, comAlvo, graus, filtra
     resto > 0 && h("button", { type: "button", class: "pequeno-texto", onclick: () => filtrar({ tipos: ["dependencia"], ordem: "por_pacote" }) }, t("mais_pacotes", { n: resto })));
   }
 
-  return h("div", { class: "r-panorama" }, graus, evolucao(), onde(), atualizar());
+  // Cada projeto tem a própria evolução, no relatório dele.
+  const varios = dados.projetos?.length > 1;
+  return h("div", { class: `r-panorama ${varios ? "reunido" : ""}` }, graus, !varios && evolucao(), onde(), atualizar());
 }

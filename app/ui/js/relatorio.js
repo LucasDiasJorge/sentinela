@@ -5,7 +5,8 @@
  * Devolve o elemento do relatório.
  * dados: o que `Painel::para_a_tela` manda.
  * acoes.link(texto, url): um elemento que abre a página de um CWE ou aviso.
- * acoes.codigo(arquivo, linha, texto, classe): um elemento que abre o editor, ou null.
+ * acoes.codigo(arquivo, linha, texto, classe, projeto): um elemento que abre o editor, ou null.
+ *   `projeto` é o de `dados.projetos`, no relatório que reúne vários.
  * acoes.vizinho(pasta): o endereço do relatório de outra execução, ou null.
  * acoes.pagina: é a página inteira (relatorio.html). Ganha o panorama, a leitura lado a
  *   lado em tela larga, o CSV e os filtros no endereço.
@@ -14,7 +15,7 @@ const montarRelatorio = (() => {
   const POR_VEZ = 100;
   const ABAS = ["aberto", "inconclusivo", "aceito", "rejeitado", "resolvido", "todos"];
   const TIPOS = ["codigo", "segredo", "dependencia"];
-  const VAZIO = { busca: "", graus: [], tipos: [], especialista: "", pasta: "", novos: false };
+  const VAZIO = { busca: "", graus: [], tipos: [], projeto: "", especialista: "", pasta: "", novos: false };
 
   const simples = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
@@ -110,7 +111,9 @@ const montarRelatorio = (() => {
   /** Dá a cada item a pasta dele, no nível mais fundo que ainda cabe numa lista curta. */
   function pastas(itens) {
     const MUITAS = 12;
-    const ate = (n) => itens.map((x) => x.arquivo.split("/").slice(0, -1).slice(0, n).join("/") || ".");
+    // Com vários projetos, o primeiro nível é o projeto.
+    const partes = (x) => [...(x.doProjeto ? [x.doProjeto] : []), ...x.arquivo.split("/").slice(0, -1)];
+    const ate = (n) => itens.map((x) => partes(x).slice(0, n).join("/") || ".");
     let melhor = ate(1);
     for (let n = 2; n <= 6; n++) {
       const tentativa = ate(n);
@@ -145,10 +148,12 @@ const montarRelatorio = (() => {
     const lugar = (x) => (x.linha ? `${x.arquivo}:${x.linha}` : x.arquivo);
 
     // ---------- os itens, prontos para procurar ----------
-    const itens = dados.itens.map((x) => ({ ...x }));
+    const projetos = dados.projetos ?? [];
+    const projetoDe = (x) => projetos[x.projeto];
+    const itens = dados.itens.map((x) => ({ ...x, doProjeto: projetos[x.projeto]?.nome ?? "" }));
     const todasAsPastas = pastas(itens);
     for (const [i, x] of itens.entries()) {
-      x.chave = x.id || `sumiu-${i}`;
+      x.chave = `${projetos.length ? `${x.projeto}-` : ""}${x.id || `sumiu-${i}`}`;
       x.chavePacote = x.pacote ? `${x.pacote.nome} ${x.pacote.versao}` : "";
       x.aba = x.estado === "corrigido" || x.estado === "sumiu" ? "resolvido" : x.estado;
       // O recuo que todas as linhas têm só empurra o código para fora da vista.
@@ -157,7 +162,7 @@ const montarRelatorio = (() => {
       if (x.tipo === "segredo") x.titulo = nomeDaClasse(x) || x.titulo;
       if (x.pacote) x.titulo = `${x.pacote.nome} ${x.pacote.versao}: ${x.titulo}`;
       // O que aparece com o item fechado, e depois o que só aparece aberto, com o nome do campo.
-      x.visivel = [x.id, x.titulo, lugar(x), x.classe, nomeDaClasse(x), nomeDe(x.especialista)].join(" ");
+      x.visivel = [x.id, x.doProjeto, x.titulo, lugar(x), x.classe, nomeDaClasse(x), nomeDe(x.especialista)].join(" ");
       x.campos = [
         ["cenario", x.cenario], ["recomendacao", x.recomendacao], ["codigo_rotulo", (x.codigo ?? []).map(([, l]) => l.trim()).join(" ")],
         ["caminho", (x.caminho ?? []).map((p) => `${p.local} ${p.texto ?? ""}`).join(" ")],
@@ -168,8 +173,8 @@ const montarRelatorio = (() => {
     }
 
     // ---------- filtros ----------
-    const ORDENS = ["por_severidade", "por_arquivo", "por_pasta", "por_especialista", "por_pacote", "por_data"].filter((o) =>
-      o === "por_pacote" ? itens.some((x) => x.pacote) : o === "por_especialista" ? itens.some((x) => x.especialista) : o === "por_pasta" ? todasAsPastas.length > 1 : true);
+    const ORDENS = ["por_severidade", "por_projeto", "por_arquivo", "por_pasta", "por_especialista", "por_pacote", "por_data"].filter((o) =>
+      o === "por_projeto" ? projetos.length > 1 : o === "por_pacote" ? itens.some((x) => x.pacote) : o === "por_especialista" ? itens.some((x) => x.especialista) : o === "por_pasta" ? todasAsPastas.length > 1 : true);
     const PADRAO = { ...VAZIO, aba: "aberto", ordem: "por_severidade" };
     let f = { ...PADRAO };
     let limite = POR_VEZ;
@@ -183,6 +188,7 @@ const montarRelatorio = (() => {
       aba: (x) => f.aba === "todos" || x.aba === f.aba,
       graus: (x) => !f.graus.length || f.graus.includes(x.severidade),
       tipos: (x) => !f.tipos.length || f.tipos.includes(x.tipo),
+      projeto: (x) => !f.projeto || x.doProjeto === f.projeto,
       especialista: (x) => !f.especialista || x.especialista === f.especialista,
       pasta: (x) => !f.pasta || x.pasta === f.pasta,
       novos: (x) => !f.novos || x.novo,
@@ -194,7 +200,8 @@ const montarRelatorio = (() => {
     const comAlvo = (g) => `${g.nome} ${g.versao}${g.ate ? ` → ${g.ate}` : ""}`;
     /** O título do grupo de um item, nas ordens que agrupam. */
     const GRUPOS = {
-      por_arquivo: (x) => x.arquivo,
+      por_projeto: (x) => x.doProjeto,
+      por_arquivo: (x) => [x.doProjeto, x.arquivo].filter(Boolean).join(": "),
       por_pasta: (x) => (x.pasta === "." ? t("raiz") : x.pasta),
       por_especialista: (x) => nomeDe(x.especialista) || (x.tipo === "codigo" ? t("sem_especialista") : t(x.tipo)),
       por_pacote: (x) => (x.pacote ? (pacotes.has(x.chavePacote) ? comAlvo(pacotes.get(x.chavePacote)) : x.chavePacote) : t(x.tipo)),
@@ -226,6 +233,7 @@ const montarRelatorio = (() => {
     function emMarkdown(x) {
       const linhas = [`### ${[x.id, md(x.titulo)].filter(Boolean).join(". ")}`, "",
         `- **${t("severidade")}**: ${x.severidade ? t(x.severidade) : "?"}`, `- **${t("local")}**: \`${lugar(x)}\``];
+      if (x.doProjeto) linhas.splice(2, 0, `- **${t("projeto")}**: ${md(x.doProjeto)}`);
       if (x.classe) linhas.push(`- **${t("tipo")}**: ${md(x.classe)}`);
       if (x.pacote) linhas.push(`- **${t("corrigida")}**: ${x.pacote.corrigida ?? t("sem_correcao")}`);
       for (const [chave, v] of [["cenario", x.cenario], ["recomendacao", x.recomendacao]]) if (v) linhas.push("", `**${t(chave)}.** ${md(v)}`);
@@ -241,9 +249,9 @@ const montarRelatorio = (() => {
     }
 
     /** `arquivo:linha`, que abre no editor quando dá. */
-    function passo(local) {
+    function passo(local, x) {
       const m = /^(.+):(\d+)$/.exec(local);
-      return (m && acoes.codigo(m[1], Number(m[2]), local, "fora mono quebra")) || h("span", { class: "mono quebra" }, local);
+      return (m && acoes.codigo(m[1], Number(m[2]), local, "fora mono quebra", projetoDe(x))) || h("span", { class: "mono quebra" }, local);
     }
 
     function corpo(x) {
@@ -269,7 +277,7 @@ const montarRelatorio = (() => {
           h("span", { class: n === x.linha ? "marcada" : "" }, h("i", {}, String(n)), h("b", {}, texto ? colorir(texto, x.arquivo, palavras) : " "))))),
         x.trecho && parte(t("codigo_rotulo"), h("pre", { class: "trecho" }, h("span", {}, h("i", {}), h("b", {}, x.trecho))), h("p", { class: "pequeno-texto" }, t("trecho_antigo"))),
         x.caminho?.length > 0 && parte(t("caminho"), h("ol", {}, x.caminho.map((p) =>
-          h("li", {}, passo(p.local), p.texto && h("code", {}, colorir(p.texto, p.local.replace(/:\d+$/, ""), palavras)))))),
+          h("li", {}, passo(p.local, x), p.texto && h("code", {}, colorir(p.texto, p.local.replace(/:\d+$/, ""), palavras)))))),
         x.pacote && parte(t("pacote"), h("dl", {},
           h("dt", {}, t("atual")), h("dd", {}, x.pacote.versao),
           h("dt", {}, t("corrigida")), h("dd", {}, x.pacote.corrigida ?? t("sem_correcao")),
@@ -284,7 +292,7 @@ const montarRelatorio = (() => {
           h("li", {}, h("strong", {}, t(v.angulo)), selo(t(v.voto), voto[v.voto]),
             h("span", { class: "quebra" }, realcar(v.evidencia, palavras), v.era && ` (${t(v.era)}: ${t("sem_linha")})`))))),
         h("div", { class: "botoes" },
-          x.aba !== "resolvido" && acoes.codigo(x.arquivo, x.linha ?? 1, t("abrir_codigo")),
+          x.aba !== "resolvido" && acoes.codigo(x.arquivo, x.linha ?? 1, t("abrir_codigo"), undefined, projetoDe(x)),
           x.tipo === "codigo" && x.estado === "aberto" && botaoDeCopiar("copiar_correcao", () => `/security fix ${x.id}`),
           botaoDeCopiar("copiar_achado", () => emMarkdown(x))));
     }
@@ -302,7 +310,7 @@ const montarRelatorio = (() => {
     }
 
     function resumoDoItem(x) {
-      const meta = [h("span", { class: "mono quebra" }, realcar(lugar(x), palavras)),
+      const meta = [x.doProjeto && h("strong", {}, realcar(x.doProjeto, palavras)), h("span", { class: "mono quebra" }, realcar(lugar(x), palavras)),
         x.classe && x.tipo !== "segredo" && realcar(nomeDaClasse(x) || x.classe, palavras),
         x.pacote?.corrigida && `${t("corrigida")} ${x.pacote.corrigida}`, x.especialista && realcar(nomeDe(x.especialista), palavras),
         x.aba === "resolvido" && t(x.estado === "corrigido" ? "corrigido" : "nao_reapareceu"),
@@ -342,7 +350,7 @@ const montarRelatorio = (() => {
       partes.painel.hidden = !ladoALado || !atual;
       if (partes.painel.hidden) return partes.painel.replaceChildren();
       partes.painel.replaceChildren(h("header", {}, h("div", { class: "botoes" }, nota(atual.severidade), atual.novo && selo(t("novo"), "destaque"), atual.id && h("span", { class: "id" }, atual.id)),
-        h("h2", {}, realcar(atual.titulo, palavras)), passo(lugar(atual))), corpo(atual));
+        h("h2", {}, realcar(atual.titulo, palavras)), h("div", { class: "meta" }, atual.doProjeto && h("strong", {}, realcar(atual.doProjeto, palavras)), passo(lugar(atual), atual))), corpo(atual));
       partes.painel.scrollTop = 0;
     }
     /** Vai para o próximo item ou o anterior. Devolve se havia para onde ir. */
@@ -375,7 +383,7 @@ const montarRelatorio = (() => {
       procurar.value = p.get("busca") ?? "";
       return {
         busca: procurar.value, aba: um("aba", ABAS), ordem: um("ordem", ORDENS), graus: varios("graus", GRAUS), tipos: varios("tipos", TIPOS),
-        especialista: um("especialista", itens.map((x) => x.especialista)), pasta: um("pasta", todasAsPastas), novos: p.get("novos") === "true",
+        projeto: um("projeto", projetos.map((p) => p.nome)), especialista: um("especialista", itens.map((x) => x.especialista)), pasta: um("pasta", todasAsPastas), novos: p.get("novos") === "true",
       };
     }
 
@@ -385,7 +393,7 @@ const montarRelatorio = (() => {
       // Um texto que começa com = + - @ viraria fórmula ao abrir a planilha.
       const celula = (v) => { const s = String(v ?? "").replace(/\s+/g, " "); return `"${(/^[=+\-@]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`; };
       const colunas = [
-        ["id", (x) => x.id], [t("situacao"), (x) => t(x.aba)], [t("severidade"), (x) => (x.severidade ? t(x.severidade) : "")], [t("novo"), (x) => t(x.novo ? "sim" : "nao")],
+        ["id", (x) => x.id], ...(projetos.length ? [[t("projeto"), (x) => x.doProjeto]] : []), [t("situacao"), (x) => t(x.aba)], [t("severidade"), (x) => (x.severidade ? t(x.severidade) : "")], [t("novo"), (x) => t(x.novo ? "sim" : "nao")],
         [t("tipo"), (x) => t(x.tipo)], [t("resumo"), (x) => x.titulo], [t("local"), lugar], ["CWE / OSV", comNome],
         [t("especialista"), (x) => nomeDe(x.especialista)], [t("corrigida"), (x) => x.pacote?.corrigida], [t("cenario"), (x) => x.cenario], [t("recomendacao"), (x) => x.recomendacao],
       ];
@@ -422,14 +430,16 @@ const montarRelatorio = (() => {
       }));
 
       const comEspecialista = [...new Set(itens.map((x) => x.especialista).filter(Boolean))].sort((a, b) => nomeDe(a).localeCompare(nomeDe(b)));
-      const escolha = (nome, todos, valores, texto) => valores.length > 1 && lista(f[nome], (v) => mudar({ [nome]: v }),
-        [opcao("", t(todos)), valores.map((v) => opcao(v, `${texto(v)} (${conta(nome, (x) => x[nome] === v)})`))], { "aria-label": t(nome), "data-chave": nome });
+      const escolha = (nome, todos, valores, texto, valor = (x) => x[nome]) => valores.length > 1 && lista(f[nome], (v) => mudar({ [nome]: v }),
+        [opcao("", t(todos)), valores.map((v) => opcao(v, `${texto(v)} (${conta(nome, (x) => valor(x) === v)})`))], { "aria-label": t(nome), "data-chave": nome });
       const tipos = TIPOS.filter((n) => itens.some((x) => x.tipo === n));
       partes.filtros.replaceChildren(...[
         tipos.length > 1 && h("div", { class: "fichas", role: "group", "aria-label": t("tipo") }, tipos.map((n) =>
           apertar(`tipo-${n}`, f.tipos.includes(n), () => alternar("tipos", n), "ficha", t(n), " ", h("small", {}, String(conta("tipos", (x) => x.tipo === n)))))),
+        escolha("projeto", "todos_projetos", projetos.map((p) => p.nome), (v) => v, (x) => x.doProjeto),
         escolha("especialista", "todos_especialistas", comEspecialista, nomeDe),
-        escolha("pasta", "todas_pastas", todasAsPastas, (v) => (v === "." ? t("raiz") : v)),
+        // Quando não coube descer além do projeto, este filtro repetiria o de cima.
+        todasAsPastas.some((v) => !projetos.some((p) => p.nome === v)) && escolha("pasta", "todas_pastas", todasAsPastas, (v) => (v === "." ? t("raiz") : v)),
         itens.some((x) => x.novo) && marcar(`${t("so_novos")} (${conta("novos", (x) => x.novo)})`, f.novos, (v) => mudar({ novos: v }), { "data-chave": "novos" }),
       ].filter(Boolean));
 
@@ -485,7 +495,7 @@ const montarRelatorio = (() => {
     const abertosAgora = itens.filter((x) => x.aba === "aberto");
     const raiz = h("div", { class: `relatorio ${acoes.pagina ? "pagina-inteira" : ""}` },
       acoes.pagina
-        ? montarPanorama({ dados, t, data, itens: abertosAgora, pacotes, comAlvo, graus: partes.graus, vizinho: acoes.vizinho, filtrar: (novo) => { procurar.value = novo.busca ?? ""; mudar({ ...PADRAO, ...novo }); } })
+        ? montarPanorama({ dados, t, data, itens: abertosAgora, pacotes, comAlvo, graus: partes.graus, vizinho: acoes.vizinho, dele: acoes.dele, filtrar: (novo) => { procurar.value = novo.busca ?? ""; mudar({ ...PADRAO, ...novo }); } })
         : [partes.abas, partes.graus],
       acoes.pagina && partes.abas, barra, partes.lado, cobertura());
     raiz.andar = andar;

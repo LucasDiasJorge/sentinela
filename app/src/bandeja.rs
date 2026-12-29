@@ -25,6 +25,7 @@ pub fn texto(chave: &str, idioma: &str) -> &'static str {
         "novos" => ["Novos", "New", "Nuevos"],
         "criticos" => ["críticos", "critical", "críticos"],
         "altos" => ["altos", "high", "altos"],
+        "projetos" => ["projetos", "projects", "proyectos"],
         "falhou" => ["Falhou", "Failed", "Falló"],
         _ => ["?"; 3],
     };
@@ -117,7 +118,8 @@ pub fn atualizar(app: &AppHandle) {
         .filter_map(|a| a.proxima(agora))
         .min();
     let situacao = match (rodando, config.pausado, proxima) {
-        (Some(j), _, _) => format!("{}: {}", t("rodando"), j.nome),
+        (Some(j), _, _) if j.lote.is_empty() => format!("{}: {}", t("rodando"), j.nome),
+        (Some(j), _, _) => format!("{}: {} ({})", t("rodando"), j.nome, j.projeto()),
         (_, true, _) => t("pausada").into(),
         (_, _, Some(p)) => format!("{}: {}", t("proxima"), p.format("%d/%m %H:%M")),
         _ => String::new(),

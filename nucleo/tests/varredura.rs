@@ -11,7 +11,7 @@ use sentinela_nucleo::comparacao::aceitar;
 use sentinela_nucleo::dependencias::Fonte;
 use sentinela_nucleo::execucao::Nivel;
 use sentinela_nucleo::julgamento::Situacao;
-use sentinela_nucleo::painel::{Estado as EstadoDoItem, Painel};
+use sentinela_nucleo::painel::{Estado as EstadoDoItem, Painel, Projeto};
 use sentinela_nucleo::repo::{git, Repo};
 use sentinela_nucleo::servico::{Estado, Servico};
 use sentinela_nucleo::varredura::{varrer, Medidor, Saida};
@@ -266,6 +266,7 @@ fn agenda(pasta: &Path) -> Agenda {
         dias: (0..7).collect(),
         hora: Local::now().format("%H:%M").to_string(),
         tarefa: Tarefa::nova(pasta.into()),
+        outras: vec![],
         atendida: Local::now(),
     }
 }
@@ -303,6 +304,70 @@ fn o_relogio_enfileira_uma_vez_e_so_avisa_do_que_e_novo() {
     let s = servico(d.path());
     let estados: Vec<_> = s.jobs().iter().map(|j| j.estado).collect();
     assert_eq!(estados, [Estado::Interrompido, Estado::Concluido, Estado::Concluido]);
+}
+
+#[test]
+fn varios_projetos_viram_um_lote_que_avisa_uma_vez_e_reune_o_relatorio() {
+    let (p1, p2, d) = (projeto(), projeto(), tempfile::tempdir().unwrap());
+    let s = servico(d.path());
+    let mut a = agenda(p1.path());
+    // Repetido não entra duas vezes, nem escrito de outro jeito.
+    a.outras = vec![p2.path().into(), p1.path().join("."), p2.path().into()];
+    let id = s.salvar_agenda(a).unwrap().agendas[0].id.clone();
+    assert_eq!(s.config().agendas[0].outras, [p2.path()]);
+
+    s.rodar_agora(&id).unwrap();
+    let jobs = s.jobs();
+    let lote = jobs[0].lote.clone();
+    assert!(!lote.is_empty() && jobs.len() == 2 && jobs[1].lote == lote);
+    assert!(s.rodar_agora(&id).is_err(), "um projeto ainda espera");
+    // O segundo some antes da vez dele: falha sozinho, sem levar o outro junto.
+    std::fs::remove_dir_all(p2.path()).unwrap();
+    let primeiro = s.trabalhar().unwrap();
+    assert!(!primeiro.mostrar, "ainda falta um");
+    let ultimo = s.trabalhar().unwrap();
+    assert!(ultimo.mostrar && ultimo.projetos == 2);
+    assert_eq!((ultimo.resumo.high, ultimo.falharam.len()), (1, 1));
+
+    let feitos = s.lote(&lote);
+    let estados: Vec<_> = feitos.iter().map(|j| j.estado).collect();
+    assert_eq!(estados, [Estado::Concluido, Estado::Falhou], "na ordem da lista");
+    let repo = Repo::achar(p1.path()).unwrap();
+    let pasta = feitos[0].relatorio.as_ref().unwrap().parent().unwrap();
+    let projeto = |nome: &str| Projeto {
+        nome: nome.into(),
+        ..Default::default()
+    };
+    let um = Painel::da_pasta(&repo, pasta).unwrap();
+    let junto = Painel::juntar(
+        "Todos",
+        "pt",
+        vec![
+            (projeto("a"), Some(um.clone())),
+            (projeto("b"), None),
+            (projeto("c"), Some(um)),
+        ],
+    );
+    assert_eq!((junto.resumo.high, junto.itens.len()), (2, 2));
+    assert_eq!(
+        junto.itens.iter().map(|i| i.projeto).collect::<Vec<_>>(),
+        [Some(0), Some(2)]
+    );
+    // Quem não terminou não pode parecer limpo.
+    assert!(
+        junto.cobertura.limites.iter().any(|l| l.starts_with("b: ")),
+        "{:?}",
+        junto.cobertura.limites
+    );
+
+    // Parar e apagar valem para o lote.
+    s.rodar_agora(&id).unwrap();
+    let outro = s.jobs()[0].lote.clone();
+    s.parar(&outro);
+    assert!(s.trabalhar().is_none());
+    assert!(s.lote(&outro).iter().all(|j| j.estado == Estado::Parado));
+    s.apagar_job(&outro).unwrap();
+    assert_eq!(s.jobs().len(), 2);
 }
 
 #[test]

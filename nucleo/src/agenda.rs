@@ -159,7 +159,11 @@ pub struct Agenda {
     pub dias: Vec<u8>,
     /// `HH:MM`, no horário da máquina.
     pub hora: String,
+    /// O que fazer. A pasta dela é o primeiro projeto.
     pub tarefa: Tarefa,
+    /// Os outros projetos. Cada um vira um job, com relatório próprio.
+    #[serde(default)]
+    pub outras: Vec<PathBuf>,
     /// Até onde os horários já foram atendidos.
     #[serde(default = "Local::now")]
     pub atendida: DateTime<Local>,
@@ -176,7 +180,42 @@ impl Agenda {
         if self.horario().is_none() {
             return Err(regra!("horário inválido: {}", self.hora));
         }
-        self.tarefa.conferir()
+        let todas = self.tarefas();
+        for t in &todas {
+            t.conferir().map_err(|e| match todas.len() {
+                1 => e,
+                _ => regra!("{}: {e}", t.pasta.display()),
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Uma tarefa por projeto.
+    pub fn tarefas(&self) -> Vec<Tarefa> {
+        std::iter::once(&self.tarefa.pasta)
+            .chain(&self.outras)
+            .map(|p| Tarefa {
+                pasta: p.clone(),
+                ..self.tarefa.clone()
+            })
+            .collect()
+    }
+
+    /// Tira os projetos repetidos, inclusive o mesmo escrito de outro jeito.
+    pub fn sem_repetidos(&mut self) {
+        let mut vistas = vec![];
+        let mut novas: Vec<PathBuf> = self
+            .tarefas()
+            .into_iter()
+            .map(|t| t.pasta)
+            .filter(|p| {
+                let real = dunce::canonicalize(p).unwrap_or_else(|_| p.clone());
+                let nova = !vistas.contains(&real);
+                vistas.push(real);
+                nova
+            })
+            .collect();
+        self.outras = novas.split_off(1);
     }
 
     fn horario(&self) -> Option<NaiveTime> {
@@ -320,6 +359,7 @@ mod testes {
             dias: dias.into(),
             hora: "09:00".into(),
             tarefa: Tarefa::nova(".".into()),
+            outras: vec![],
             atendida: hora(atendida),
         }
     }

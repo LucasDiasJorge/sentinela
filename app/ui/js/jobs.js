@@ -6,6 +6,26 @@ let doJob = { id: null, log: [], relatorio: null };
 const seloDeNovos = (n) => n > 0 && selo(n === 1 ? t("novo1") : t("novos", { n }), "destaque");
 const seloDoEstado = (j) => selo(t(j.estado).split(":")[0], { falhou: "erro", interrompido: "aviso", rodando: "ok" }[j.estado]);
 
+/** Os jobs disparados juntos, na ordem em que rodam. */
+const doLote = (id) => estado.jobs.filter((j) => j.lote === id).reverse();
+/** Um lote visto como um job só: a soma do que terminou. */
+function somar(jobs) {
+  const prontos = jobs.filter((j) => j.resumo);
+  const roda = jobs.find((j) => j.estado === "rodando");
+  const algum = (e) => jobs.some((j) => j.estado === e);
+  return {
+    ...jobs[0], id: jobs[0].lote, jobs, roda,
+    estado: jobs.some(ativo) ? (roda || prontos.length ? "rodando" : "fila") : ["falhou", "interrompido", "parado"].find((e) => algum(e) && !prontos.length) ?? "concluido",
+    falharam: jobs.filter((j) => j.estado === "falhou").length,
+    acabaram: jobs.filter((j) => !ativo(j)).length,
+    inicio: jobs.map((j) => j.inicio).filter(Boolean).sort()[0] ?? null,
+    fim: jobs.some(ativo) ? null : jobs.map((j) => j.fim).filter(Boolean).sort().pop() ?? null,
+    resumo: prontos.length ? Object.fromEntries([...GRAUS, "novos"].map((k) => [k, prontos.reduce((n, j) => n + j.resumo[k], 0)])) : null,
+    gasto: { custo_usd: jobs.reduce((n, j) => n + j.gasto.custo_usd, 0), chamadas: jobs.reduce((n, j) => n + j.gasto.chamadas, 0) },
+  };
+}
+const seloDeFalhas = (n) => n > 0 && selo(n === 1 ? t("falhou1") : t("n_falharam", { n }), "erro");
+
 function telaDeJobs() {
   const jobs = estado.jobs;
   if (!jobs.length) {
@@ -15,45 +35,77 @@ function telaDeJobs() {
       sem ? botao(t("nova"), () => irPara("agenda"), "primario") : botao(t("agendas"), () => irPara("agendas"))));
   }
   const linhas = [];
+  const vistos = new Set();
   let ultimo = null;
-  for (const j of jobs) {
+  for (let j of jobs) {
+    if (j.lote) {
+      if (vistos.has(j.lote)) continue;
+      vistos.add(j.lote);
+      j = somar(doLote(j.lote));
+    }
     const d = dia(j.criado);
     if (d !== ultimo) linhas.push(h("tr", {}, h("td", { class: "separa", colspan: 7 }, d)));
     ultimo = d;
     linhas.push(linhaDoJob(j));
   }
-  return pagina(t("jobs"), t("jobs_sub"), h("div", { class: "tabela-envoltorio" }, h("table", { class: "tabela" },
-    h("thead", {}, h("tr", {}, h("th", {}, t("hora")), h("th", {}, t("job")),
-      GRAUS.map((g) => h("th", { class: "numero" }, t(g))), h("th", { class: "direita" }, t("duracao")))),
-    h("tbody", {}, linhas))));
+  return pagina(t("jobs"), t("jobs_sub"), tabelaDeJobs(t("job"), linhas));
 }
+const tabelaDeJobs = (coluna, linhas) => h("div", { class: "tabela-envoltorio" }, h("table", { class: "tabela" },
+  h("thead", {}, h("tr", {}, h("th", {}, t("hora")), h("th", {}, coluna),
+    GRAUS.map((g) => h("th", { class: "numero" }, t(g))), h("th", { class: "direita" }, t("duracao")))),
+  h("tbody", {}, linhas)));
 
-function linhaDoJob(j) {
-  const abrir = () => irPara("job", j.id);
-  const andamento = ativo(j) && j.log[0];
+/** `projeto`: dentro de um lote, o nome é o do projeto, e não o do agendamento. */
+function linhaDoJob(j, projeto = "") {
+  const abrir = () => irPara(j.jobs ? "lote" : "job", j.id);
+  const linhaDoLog = (j.roda ?? j).log[0]?.slice(9);
+  const sub = j.jobs
+    ? [ativo(j) ? `${t("n_de_total", { n: j.acabaram, total: j.jobs.length })}${j.roda ? `, ${nomeDaPasta(j.roda.tarefa.pasta)}` : ""}` : t("n_projetos", { n: j.jobs.length })]
+    : [ativo(j) && linhaDoLog ? linhaDoLog : projeto ? j.tarefa.pasta : nomeDaPasta(j.tarefa.pasta)];
   return h("tr", { class: "abre", onclick: abrir },
-    h("td", { class: "hora" }, hora(j.inicio ?? j.criado)),
+    h("td", { class: "hora" }, j.inicio || !projeto ? hora(j.inicio ?? j.criado) : ""),
     h("td", {}, h("div", { class: "cartao-topo" },
       h("div", {},
-        h("button", { type: "button", class: "titulo", onclick: (e) => { e.stopPropagation(); abrir(); } }, j.nome),
-        h("span", { class: "pequeno-texto" }, andamento ? j.log[0].slice(9) : nomeDaPasta(j.tarefa.pasta))),
-      seloDeNovos(j.resumo?.novos))),
+        h("button", { type: "button", class: "titulo", onclick: (e) => { e.stopPropagation(); abrir(); } }, projeto || j.nome),
+        h("span", { class: "pequeno-texto quebra" }, sub)),
+      h("span", { class: "botoes" }, j.jobs && ativo(j) && j.resumo && seloDoEstado(j), seloDeFalhas(j.falharam), seloDeNovos(j.resumo?.novos)))),
     j.resumo
       ? GRAUS.map((g) => h("td", { class: "numero" }, j.resumo[g] ? selo(String(j.resumo[g]), TOM[g]) : h("span", { class: "zero" }, "0")))
       : h("td", { colspan: 4, class: "numero" }, seloDoEstado(j)),
     h("td", { class: "direita" }, duracao(j)));
 }
 
+/** Os fatos que um job e um lote têm em comum. */
+const fatosDo = (j) => [
+  quando(j.inicio ?? j.criado), duracao(j), t(j.agendado ? "pelo_relogio" : "pelo_botao"),
+  j.tarefa.ia && `${quem(j.tarefa.motor)}, ${t(j.tarefa.nivel).toLowerCase()}`,
+  j.gasto.chamadas > 0 && (j.gasto.custo_usd > 0 ? dinheiro(j.gasto.custo_usd) : `${t("custo")}: ${t("sem_custo")}`),
+].filter(Boolean);
+
+function telaDoLote() {
+  const jobs = doLote(lugar.id);
+  if (!jobs.length) return telaDeJobs();
+  const l = somar(jobs);
+  const corpo = [
+    ativo(l) && h("section", { class: "cartao destaque" },
+      h("div", { class: "cartao-topo" }, h("h2", {}, `${t(l.estado)}: ${t("n_de_total", { n: l.acabaram, total: jobs.length })}`), botao(t("parar_tudo"), () => pedir("parar", { id: l.id }))),
+      h("p", { class: "suave-texto quebra" }, l.roda?.log[0] ? `${nomeDaPasta(l.roda.tarefa.pasta)}: ${l.roda.log[0].slice(9)}` : t("reunido_depois"))),
+    tabelaDeJobs(t("projetos"), jobs.map((j) => linhaDoJob(j, nomeDaPasta(j.tarefa.pasta)))),
+    doJob.relatorio,
+  ];
+  return [
+    pagina(l.nome, h("div", { class: "meta" }, [t("n_projetos", { n: jobs.length }), ...fatosDo(l)].map((f) => h("span", {}, f))), corpo),
+    rodape(
+      [botao(`← ${t("jobs")}`, () => irPara("jobs"), "fantasma"),
+        !ativo(l) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: l.id })) irPara("jobs"); }, "fantasma excluir")],
+      [jobs.some((j) => j.relatorio) && botao(t("abrir"), () => pedir("abrir_relatorio", { id: l.id }), "primario")]),
+  ];
+}
+
 function telaDoJob() {
   const j = estado.jobs.find((x) => x.id === lugar.id);
   if (!j) return telaDeJobs();
   const r = j.resumo;
-  const m = j.tarefa.motor;
-  const fatos = [
-    quando(j.inicio ?? j.criado), duracao(j), t(j.agendado ? "pelo_relogio" : "pelo_botao"),
-    j.tarefa.ia && `${quem(m)}, ${t(j.tarefa.nivel).toLowerCase()}`,
-    j.gasto.chamadas > 0 && (j.gasto.custo_usd > 0 ? dinheiro(j.gasto.custo_usd) : `${t("custo")}: ${t("sem_custo")}`),
-  ].filter(Boolean);
   const corpo = [
     ativo(j) && h("section", { class: "cartao destaque" },
       h("div", { class: "cartao-topo" }, h("h2", {}, t(j.estado)), botao(t("parar"), () => pedir("parar", { id: j.id }))),
@@ -66,10 +118,10 @@ function telaDoJob() {
       h("summary", {}, t("log")), h("pre", { class: "saida" }, doJob.log.join("\n"))),
   ];
   return [
-    pagina(j.nome, h("div", { class: "meta" }, h("span", { class: "mono quebra" }, j.tarefa.pasta), fatos.map((f) => h("span", {}, f))), corpo),
+    pagina(j.lote ? nomeDaPasta(j.tarefa.pasta) : j.nome, h("div", { class: "meta" }, h("span", { class: "mono quebra" }, j.tarefa.pasta), fatosDo(j).map((f) => h("span", {}, f))), corpo),
     rodape(
-      [botao(`← ${t("jobs")}`, () => irPara("jobs"), "fantasma"),
-        !ativo(j) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: j.id })) irPara("jobs"); }, "fantasma excluir")],
+      [j.lote ? botao(`← ${j.nome}`, () => irPara("lote", j.lote), "fantasma") : botao(`← ${t("jobs")}`, () => irPara("jobs"), "fantasma"),
+        !ativo(j) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: j.id })) irPara(j.lote ? "lote" : "jobs", j.lote); }, "fantasma excluir")],
       [j.relatorio && botao(t("abrir"), () => pedir("abrir_relatorio", { id: j.id }), "primario")]),
   ];
 }
@@ -77,17 +129,20 @@ function telaDoJob() {
 /** No app, o que sai da tela passa pelo Rust: ele confere o endereço e o arquivo. */
 const acoesDoRelatorio = (id) => ({
   link: (texto, url) => h("button", { type: "button", class: "fora", onclick: () => pedir("abrir_link", { url }) }, texto),
-  codigo: (arquivo, linha, texto, classe = "botao secundario pequeno") =>
-    h("button", { type: "button", class: classe, onclick: () => pedir("abrir_codigo", { id, arquivo, linha }) }, texto),
+  // No relatório de um lote, cada projeto diz de que job veio.
+  codigo: (arquivo, linha, texto, classe = "botao secundario pequeno", projeto = undefined) =>
+    h("button", { type: "button", class: classe, onclick: () => pedir("abrir_codigo", { id: projeto?.job ?? id, arquivo, linha }) }, texto),
 });
 
-/** Busca o log e, quando houver, o relatório do job aberto. */
-async function carregarJob(id) {
+/** Busca o log e o relatório do job aberto. O de um lote só existe quando todos acabam. */
+async function carregarJob() {
+  const { tela, id } = lugar;
   const pronto = doJob.id === id && doJob.relatorio;
+  const cedo = tela === "lote" && doLote(id).some(ativo);
   const [log, dados] = await Promise.all([
-    invoke("log", { id }).catch(() => []),
+    tela === "lote" ? [] : invoke("log", { id }).catch(() => []),
     // O relatório pode ter sido apagado do repositório: o resto da página continua valendo.
-    pronto ? null : invoke("relatorio", { id }).catch(() => null),
+    pronto || cedo ? null : invoke("relatorio", { id }).catch(() => null),
   ]);
   if (lugar.id === id) doJob = { id, log, relatorio: pronto || (dados && montarRelatorio(dados, acoesDoRelatorio(id))) };
 }

@@ -42,6 +42,25 @@ pub struct Painel {
     /// Esta execução e as anteriores do mesmo alvo.
     #[serde(default)]
     pub evolucao: Vec<Ponto>,
+    /// Só no relatório que reúne vários. `Linha::projeto` é a posição aqui.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projetos: Vec<Projeto>,
+}
+
+/// Um projeto no relatório reunido.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Projeto {
+    pub nome: String,
+    /// Com `/`. O relatório reunido fica fora dos repositórios: precisa saber onde eles estão.
+    pub raiz: String,
+    /// O relatório só dele, se a varredura terminou.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relatorio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erro: Option<String>,
+    /// Quem mostra pode dizer de que job ele veio.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub job: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +92,8 @@ pub struct Linha {
     pub estado: Estado,
     pub severidade: Option<Severidade>,
     pub titulo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projeto: Option<usize>,
     pub arquivo: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linha: Option<usize>,
@@ -150,6 +171,7 @@ impl Linha {
             estado,
             severidade: None,
             titulo: titulo.into(),
+            projeto: None,
             arquivo: arquivo.into(),
             linha: None,
             classe: String::new(),
@@ -313,7 +335,57 @@ impl Painel {
             itens: linhas,
             cobertura,
             evolucao: evolucao(p, repo),
+            projetos: vec![],
         }
+    }
+
+    /// Vários projetos num relatório só. Quem não terminou entra nos limites da cobertura:
+    /// a ausência dele não pode parecer que está tudo bem.
+    pub fn juntar(nome: &str, idioma: &str, partes: Vec<(Projeto, Option<Self>)>) -> Self {
+        let mut junto = Self {
+            nome: nome.into(),
+            idioma: idioma.into(),
+            inicio: Local::now(),
+            sobre: vec![idioma::t("n_projetos", idioma).replace("{n}", &partes.len().to_string())],
+            resumo: partes.iter().filter_map(|(_, p)| Some(p.as_ref()?.resumo)).sum(),
+            com_ia: partes.iter().any(|(_, p)| p.as_ref().is_some_and(|p| p.com_ia)),
+            itens: vec![],
+            cobertura: Cobertura::default(),
+            evolucao: vec![],
+            projetos: vec![],
+        };
+        if let Some(inicio) = partes.iter().filter_map(|(_, p)| Some(p.as_ref()?.inicio)).min() {
+            junto.inicio = inicio;
+        }
+        for (n, (projeto, painel)) in partes.into_iter().enumerate() {
+            let do_projeto = |texto: String| format!("{}: {texto}", projeto.nome);
+            let c = &mut junto.cobertura;
+            match painel {
+                Some(p) => {
+                    junto
+                        .itens
+                        .extend(p.itens.into_iter().map(|l| Linha { projeto: Some(n), ..l }));
+                    c.examinado.extend(p.cobertura.examinado.into_iter().map(|mut x| {
+                        x.area = do_projeto(x.area);
+                        x
+                    }));
+                    c.fora.extend(p.cobertura.fora.into_iter().map(|mut x| {
+                        x.caminho = do_projeto(x.caminho);
+                        x
+                    }));
+                    c.limites.extend(p.cobertura.limites.into_iter().map(do_projeto));
+                    c.duvidas.extend(p.cobertura.duvidas.into_iter().map(do_projeto));
+                }
+                None => {
+                    let motivo = projeto.erro.clone();
+                    c.limites.push(do_projeto(
+                        motivo.unwrap_or_else(|| idioma::t("sem_resultado", idioma).into()),
+                    ));
+                }
+            }
+            junto.projetos.push(projeto);
+        }
+        junto
     }
 
     /// O que a tela recebe: os dados, os rótulos e os nomes dos especialistas no idioma pedido.
@@ -480,6 +552,7 @@ mod testes {
             itens: vec![],
             cobertura: Cobertura::default(),
             evolucao: vec![],
+            projetos: vec![],
         };
         let h = p.html();
         assert!(!h.contains("<img") && !h.contains("alert(1)</script>"));

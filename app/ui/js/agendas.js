@@ -11,7 +11,10 @@ const agendaNova = () => ({
     motor: { provedor: (estado.provedores.find(([, ok]) => ok) ?? ["claude"])[0], modelo: "", esforco: "" },
     limite_minutos: 60, limite_usd: 0,
   },
+  outras: [],
 });
+const pastasDe = (a) => [a.tarefa.pasta, ...(a.outras ?? [])];
+const alvoDe = (a) => (a.outras?.length ? t("n_projetos", { n: a.outras.length + 1 }) : nomeDaPasta(a.tarefa.pasta));
 const emAndamento = (a) => estado.jobs.some((j) => j.agenda === a.id && ativo(j));
 const proximaDe = (a) => estado.proximas.find(([id]) => id === a.id)?.[1];
 const situacaoDaAgenda = (a) =>
@@ -35,12 +38,32 @@ function telaDeAgendas() {
       h("thead", {}, h("tr", {}, h("th", {}, t("nome")), h("th", {}, t("dias")), h("th", {}, t("hora")), h("th", {}, t("proxima", { q: "" }).replace(/:\s*$/, "")), h("th", {}))),
       h("tbody", {}, agendas.map((a) => h("tr", { class: "abre", onclick: () => irPara("agenda", a.id) },
         h("td", {}, h("button", { type: "button", class: "titulo", onclick: (e) => { e.stopPropagation(); irPara("agenda", a.id); } }, a.nome),
-          h("span", { class: "pequeno-texto" }, `${nomeDaPasta(a.tarefa.pasta)}${a.tarefa.ia ? `, ${quem(a.tarefa.motor)}` : ""}`)),
+          h("span", { class: "pequeno-texto", title: pastasDe(a).join("\n") }, `${alvoDe(a)}${a.tarefa.ia ? `, ${quem(a.tarefa.motor)}` : ""}`)),
         h("td", {}, h("span", { class: "semana", role: "img", "aria-label": a.dias.map((d) => longos[d]).join(", ") },
           curtos.map((l, d) => h("span", { class: a.dias.includes(d) ? "sim" : "" }, l)))),
         h("td", { class: "hora" }, a.hora),
         h("td", { class: "hora" }, situacaoDaAgenda(a)),
         h("td", { class: "direita" }, botao(t("rodar"), (e) => { e.stopPropagation(); rodarAgora(a); }, "secundario pequeno", { disabled: emAndamento(a) }))))))));
+}
+
+/** Um caminho por projeto. A primeira linha existe sempre, para quem prefere digitar. */
+function campoDosProjetos(a, redesenhar) {
+  const p = a.pastas;
+  const adicionar = async () => {
+    const vieram = await invoke("escolher_pastas").catch((e) => { avisar(e, true); return []; });
+    if (!vieram.length) return;
+    const tinha = p.filter((x) => x.trim());
+    const novos = vieram.filter((x) => !tinha.includes(x));
+    a.pastas = [...tinha, ...novos];
+    avisar(!novos.length ? t("ja_estavam") : novos.length === 1 ? t("adicionado1") : t("adicionados", { n: novos.length }));
+    redesenhar();
+  };
+  return h("div", { class: "campo" }, h("span", {}, t("projetos")),
+    h("div", { class: "projetos" }, p.map((caminho, n) => h("span", { class: "junto" },
+      h("input", { type: "text", value: caminho, spellcheck: "false", "aria-label": t("projeto_n", { n: n + 1 }), oninput: (e) => { p[n] = e.target.value; } }),
+      p.length > 1 && h("button", { type: "button", class: "icone-botao", title: t("tirar", { p: nomeDaPasta(caminho) }), "aria-label": t("tirar", { p: nomeDaPasta(caminho) }), onclick: () => { p.splice(n, 1); redesenhar(); } }, icone("tirar", 16))))),
+    h("div", {}, botao(t("add_pastas"), adicionar)),
+    h("span", { class: "pequeno-texto" }, `${t("projetos_nota")} ${t("confianca")}`));
 }
 
 /** Automático ou só os marcados. Marcar nenhum vale como automático. */
@@ -88,6 +111,7 @@ function telaDaAgenda() {
   if (lugar.id && !existente) return telaDeAgendas();
   rascunho ??= structuredClone(existente ?? agendaNova());
   const a = rascunho;
+  a.pastas ??= pastasDe(a);
   const x = a.tarefa;
   const redesenhar = () => desenharConteudo();
   const texto = (obj, chave, props = {}) =>
@@ -101,8 +125,10 @@ function telaDaAgenda() {
     // O que é só da tela fica de fora.
     const { digitando, ...motor } = x.motor;
     const { escolhendo, ...tarefa } = x;
+    const { pastas, ...agenda } = a;
+    const [pasta = "", ...outras] = pastas.map((p) => p.trim()).filter(Boolean);
     try {
-      await invoke("salvar_agenda", { agenda: { ...a, tarefa: { ...tarefa, motor } } });
+      await invoke("salvar_agenda", { agenda: { ...agenda, outras, tarefa: { ...tarefa, pasta, motor } } });
       rascunho = null;
       await atualizar();
       avisar(t("salvo"));
@@ -119,10 +145,7 @@ function telaDaAgenda() {
     pagina(existente ? existente.nome : t("nova"), null, [
       cartao(t("onde"),
         campo(t("nome"), texto(a, "nome", { placeholder: t("nome_ex"), maxlength: 60 })),
-        h("div", { class: "campo" }, h("span", {}, t("pasta")), h("span", { class: "junto" },
-          texto(x, "pasta", { spellcheck: "false", "aria-label": t("pasta") }),
-          botao(t("escolher"), async () => { const p = await invoke("escolher_pasta"); if (p) { x.pasta = p; redesenhar(); } })),
-          h("span", { class: "pequeno-texto" }, t("confianca"))),
+        campoDosProjetos(a, redesenhar),
         h("div", { class: "linha" },
           h("div", { class: "campo" }, h("span", {}, t("alcance")),
             segmentado(t("alcance"), x.modo, [["scan", t("modo_scan")], ["diff", t("modo_diff")]], (v) => { x.modo = v; redesenhar(); })),
@@ -153,6 +176,7 @@ function telaDaAgenda() {
               oninput: (e) => { x.limite_usd = e.target.valueAsNumber || 0; },
             }))),
           x.motor.provedor === "copilot" && h("p", { class: "pequeno-texto" }, `${t("modelos_do_plano")} ${t("teto_copilot")}`),
+          a.pastas.length > 1 && h("p", { class: "pequeno-texto" }, t("por_projeto_nota")),
           campoDosEspecialistas(x, redesenhar),
           campo(t("foco"), texto(x, "foco", { placeholder: t("foco_ex") })))),
     ]),

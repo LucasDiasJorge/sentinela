@@ -10,8 +10,8 @@ use sentinela_nucleo::dependencias::{consultar, Osv};
 use sentinela_nucleo::especialistas::Indicios;
 use sentinela_nucleo::execucao::{abrir, iniciar, listar, Modo, Nivel};
 use sentinela_nucleo::julgamento::Severidade;
-use sentinela_nucleo::painel::Painel;
-use sentinela_nucleo::repo::{com_barra, gravar_json, Repo};
+use sentinela_nucleo::painel::{Painel, Projeto};
+use sentinela_nucleo::repo::{com_barra, gravar, gravar_json, nomes_dos_projetos, projetos_em, Repo};
 use sentinela_nucleo::varredura::{catalogo, fechar_na_pasta, kernel_padrao, varrer, Saida};
 use sentinela_nucleo::{achados, idioma, instalacao, patch, sarif, segredos, Controle, Erro, Resultado};
 
@@ -44,7 +44,7 @@ enum Comando {
     Doctor,
     /// Print the configured language, or the system's
     Language,
-    /// Scan a repository from start to finish, without Copilot Chat
+    /// Scan one or more projects from start to finish, without Copilot Chat
     Scan(Varredura),
     /// Find hard-coded secrets
     Secrets {
@@ -131,8 +131,13 @@ enum Oficina {
 
 #[derive(Args)]
 struct Varredura {
+    /// One or more projects, scanned one after the other. A folder that only holds
+    /// repositories stands for all of them
     #[arg(default_value = ".")]
-    path: PathBuf,
+    paths: Vec<PathBuf>,
+    /// Also write one HTML report with every project
+    #[arg(long, value_name = "FILE")]
+    combined: Option<PathBuf>,
     /// Review only the changes since this ref
     #[arg(long, value_name = "REF")]
     diff: Option<String>,
@@ -427,8 +432,10 @@ fn doctor() -> Resultado<()> {
 }
 
 fn scan(v: Varredura) -> Resultado<ExitCode> {
-    let tarefa = Tarefa {
-        pasta: v.path,
+    let mut pastas: Vec<PathBuf> = v.paths.iter().flat_map(|p| projetos_em(p)).collect();
+    pastas.dedup();
+    let modelo = Tarefa {
+        pasta: PathBuf::new(),
         modo: if v.diff.is_some() { Modo::Diff } else { Modo::Scan },
         base: v.diff.unwrap_or_default(),
         nivel: v.level,
@@ -445,29 +452,69 @@ fn scan(v: Varredura) -> Resultado<ExitCode> {
         limite_minutos: v.max_minutes,
         limite_usd: v.max_cost,
     };
-    let controle = Controle::novo().ao_progresso(|l| eprintln!("  {l}"));
-    let saida = varrer(
-        &tarefa,
-        &lingua(v.lang),
-        &kernel_padrao,
-        &Osv::novo(),
-        &controle,
-        &|l| eprintln!("· {l}"),
-    )?;
-    mostrar(&saida);
-    if saida.gasto.custo_usd > 0.0 {
-        println!(
-            "custo: US$ {:.2} em {} chamada(s)",
-            saida.gasto.custo_usd, saida.gasto.chamadas
-        );
+    let idioma = lingua(v.lang);
+    let varios = pastas.len() > 1;
+    // Com "." o nome está no caminho inteiro.
+    let reais: Vec<PathBuf> = pastas
+        .iter()
+        .map(|p| std::path::absolute(p).unwrap_or(p.clone()))
+        .collect();
+    let nomes = nomes_dos_projetos(&reais);
+    let (mut grave, mut falhou, mut partes) = (false, false, vec![]);
+    for (pasta, nome) in pastas.into_iter().zip(nomes) {
+        if varios {
+            println!("\n== {nome}");
+        }
+        let controle = Controle::novo().ao_progresso(|l| eprintln!("  {l}"));
+        let tarefa = Tarefa {
+            pasta,
+            ..modelo.clone()
+        };
+        let feito = varrer(&tarefa, &idioma, &kernel_padrao, &Osv::novo(), &controle, &|l| {
+            eprintln!("· {l}")
+        });
+        let mut projeto = Projeto {
+            nome,
+            ..Default::default()
+        };
+        let saida = match feito {
+            Ok(s) => s,
+            // Um projeto que falha não impede os outros.
+            Err(e) if varios => {
+                eprintln!("erro: {e}");
+                falhou = true;
+                projeto.erro = Some(e.to_string());
+                partes.push((projeto, None));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        mostrar(&saida);
+        if saida.gasto.custo_usd > 0.0 {
+            println!(
+                "custo: US$ {:.2} em {} chamada(s)",
+                saida.gasto.custo_usd, saida.gasto.chamadas
+            );
+        }
+        grave |= v
+            .fail_on
+            .is_some_and(|limite| saida.produto.abertos().iter().any(|i| i.severidade >= limite));
+        if v.combined.is_some() {
+            let (repo, pasta, _) = abrir(saida.relatorio.parent().unwrap_or(Path::new(".")))?;
+            projeto.raiz = com_barra(&repo.raiz);
+            projeto.relatorio = Some(com_barra(&saida.relatorio));
+            partes.push((projeto, Some(Painel::da_pasta(&repo, &pasta)?)));
+        }
     }
-    let grave = v
-        .fail_on
-        .is_some_and(|limite| saida.produto.abertos().iter().any(|i| i.severidade >= limite));
-    Ok(if grave {
-        ExitCode::from(COM_PROBLEMAS)
-    } else {
-        ExitCode::SUCCESS
+    if let Some(arquivo) = v.combined {
+        let nome = idioma::t("titulo", &idioma);
+        gravar(&arquivo, &Painel::juntar(nome, &idioma, partes).html())?;
+        println!("\nreunido: {}", com_barra(&arquivo));
+    }
+    Ok(match (falhou, grave) {
+        (true, _) => ExitCode::FAILURE,
+        (_, true) => ExitCode::from(COM_PROBLEMAS),
+        _ => ExitCode::SUCCESS,
     })
 }
 

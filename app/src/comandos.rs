@@ -9,8 +9,8 @@ use sentinela_nucleo::especialistas;
 use sentinela_nucleo::execucao::abrir;
 use sentinela_nucleo::instalacao::{self, Instalada};
 use sentinela_nucleo::modelos::{self, Modelo};
-use sentinela_nucleo::painel::Painel;
-use sentinela_nucleo::repo::{com_barra, Repo};
+use sentinela_nucleo::painel::{Painel, Projeto};
+use sentinela_nucleo::repo::{com_barra, gravar, nomes_dos_projetos, projetos_em, Repo};
 use sentinela_nucleo::servico::{Job, Servico};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -118,23 +118,37 @@ pub fn apagar_job(servico: S, id: String) -> R<()> {
 
 #[tauri::command(async)]
 pub fn abrir_relatorio(app: AppHandle, servico: S, id: String) -> R<()> {
-    let r = servico
-        .job(&id)
-        .map_err(texto)?
-        .relatorio
-        .filter(|r| r.is_file())
-        .ok_or("o relatório foi apagado do repositório")?;
-    // Um job de uma versão passada abre com a tela de agora. Se não der, abre como estava.
-    let _ = execucao(&servico, &id).and_then(|(repo, pasta)| Painel::regravar_html(&repo, &pasta).map_err(texto));
+    let r = if servico.lote(&id).is_empty() {
+        let r = servico
+            .job(&id)
+            .map_err(texto)?
+            .relatorio
+            .filter(|r| r.is_file())
+            .ok_or("o relatório foi apagado do repositório")?;
+        // Um job de uma versão passada abre com a tela de agora. Se não der, abre como estava.
+        let _ = execucao(&servico, &id).and_then(|(repo, pasta)| Painel::regravar_html(&repo, &pasta).map_err(texto));
+        r
+    } else {
+        // Feito a cada vez: um projeto pode ter sido apagado ou varrido por uma versão nova.
+        let arquivo = servico.arquivo_do_lote(&id);
+        gravar(&arquivo, &reunir(&servico, &id)?.html()).map_err(texto)?;
+        arquivo
+    };
     app.opener()
         .open_path(r.display().to_string(), None::<&str>)
         .map_err(texto)
 }
 
+/// Uma ou mais pastas. A que só guarda repositórios vira os repositórios que há nela.
 #[tauri::command(async)]
-pub fn escolher_pasta(app: AppHandle) -> Option<String> {
-    let p = app.dialog().file().blocking_pick_folder()?.into_path().ok()?;
-    Some(p.display().to_string())
+pub fn escolher_pastas(app: AppHandle) -> Vec<String> {
+    let escolhidas = app.dialog().file().blocking_pick_folders().unwrap_or_default();
+    escolhidas
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .flat_map(|p| projetos_em(&p))
+        .map(|p| p.display().to_string())
+        .collect()
 }
 
 #[tauri::command]
@@ -187,11 +201,49 @@ fn execucao(servico: &Servico, id: &str) -> R<(Repo, PathBuf)> {
     Ok((repo, pasta))
 }
 
-/// O relatório que se pesquisa e filtra, com os rótulos no idioma do app.
+/// Os projetos de um lote num relatório só.
+fn reunir(servico: &Servico, id: &str) -> R<Painel> {
+    let jobs = servico.lote(id);
+    let nome = jobs.first().ok_or("esse job não existe mais")?.nome.clone();
+    let pastas: Vec<PathBuf> = jobs.iter().map(|j| j.tarefa.pasta.clone()).collect();
+    let partes = jobs
+        .into_iter()
+        .zip(nomes_dos_projetos(&pastas))
+        .map(|(j, nome)| {
+            let lido = execucao(servico, &j.id).and_then(|(repo, pasta)| {
+                let painel = Painel::da_pasta(&repo, &pasta).map_err(texto)?;
+                Ok((repo.raiz.clone(), pasta, painel))
+            });
+            let mut projeto = Projeto {
+                nome,
+                job: j.id,
+                ..Default::default()
+            };
+            match lido {
+                Ok((raiz, pasta, painel)) => {
+                    projeto.raiz = com_barra(&raiz);
+                    projeto.relatorio = Some(com_barra(&pasta.join("relatorio.html")));
+                    (projeto, Some(painel))
+                }
+                Err(e) => {
+                    projeto.erro = Some(j.erro.unwrap_or(e));
+                    (projeto, None)
+                }
+            }
+        })
+        .collect();
+    Ok(Painel::juntar(&nome, &servico.idioma(), partes))
+}
+
+/// O relatório que se pesquisa e filtra, de um job ou de um lote, com os rótulos no idioma do app.
 #[tauri::command(async)]
 pub fn relatorio(servico: S, id: String) -> R<serde_json::Value> {
-    let (repo, pasta) = execucao(&servico, &id)?;
-    let painel = Painel::da_pasta(&repo, &pasta).map_err(texto)?;
+    let painel = if servico.lote(&id).is_empty() {
+        let (repo, pasta) = execucao(&servico, &id)?;
+        Painel::da_pasta(&repo, &pasta).map_err(texto)?
+    } else {
+        reunir(&servico, &id)?
+    };
     Ok(painel.para_a_tela(&servico.idioma()))
 }
 

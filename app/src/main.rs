@@ -68,7 +68,7 @@ fn main() {
             comandos::parar,
             comandos::apagar_job,
             comandos::abrir_relatorio,
-            comandos::escolher_pasta,
+            comandos::escolher_pastas,
             comandos::pausar,
             comandos::ajustar,
             comandos::atualizar_sozinho,
@@ -196,19 +196,27 @@ fn trabalhar(app: &AppHandle, servico: Arc<Servico>, mudou: Arc<AtomicBool>) {
 }
 
 fn notificar(app: &AppHandle, servico: &Servico, aviso: &Aviso) {
-    let j = &aviso.job;
     let t = |c| bandeja::texto(c, &servico.idioma());
-    let corpo = match (&j.resumo, j.estado) {
-        (Some(r), Estado::Concluido) => format!(
-            "{}: {}. {}: {}, {}: {}",
-            t("novos"),
-            r.novos,
-            t("criticos"),
-            r.critical,
-            t("altos"),
-            r.high
-        ),
-        _ => format!("{}: {}", t("falhou"), j.erro.as_deref().unwrap_or("?")),
+    let (j, r) = (&aviso.job, &aviso.resumo);
+    let contagem = format!(
+        "{}: {}. {}: {}, {}: {}",
+        t("novos"),
+        r.novos,
+        t("criticos"),
+        r.critical,
+        t("altos"),
+        r.high
+    );
+    let corpo = if aviso.projetos > 1 {
+        let falhas = match aviso.falharam.join(", ") {
+            f if f.is_empty() => f,
+            f => format!(". {}: {f}", t("falhou")),
+        };
+        format!("{} {}. {contagem}{falhas}", aviso.projetos, t("projetos"))
+    } else if j.estado == Estado::Concluido {
+        contagem
+    } else {
+        format!("{}: {}", t("falhou"), j.erro.as_deref().unwrap_or("?"))
     };
     let _ = app.notification().builder().title(&j.nome).body(corpo).show();
 }

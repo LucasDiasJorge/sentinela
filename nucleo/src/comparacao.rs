@@ -220,6 +220,21 @@ pub struct Resumo {
     pub inconclusivos: usize,
 }
 
+impl std::iter::Sum for Resumo {
+    fn sum<I: Iterator<Item = Self>>(itens: I) -> Self {
+        itens.fold(Self::default(), |a, b| Self {
+            critical: a.critical + b.critical,
+            high: a.high + b.high,
+            medium: a.medium + b.medium,
+            low: a.low + b.low,
+            novos: a.novos + b.novos,
+            corrigidos: a.corrigidos + b.corrigidos,
+            aceitos: a.aceitos + b.aceitos,
+            inconclusivos: a.inconclusivos + b.inconclusivos,
+        })
+    }
+}
+
 impl Resumo {
     pub fn total(&self) -> usize {
         self.critical + self.high + self.medium + self.low
