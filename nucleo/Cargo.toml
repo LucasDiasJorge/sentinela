@@ -1,0 +1,33 @@
+[package]
+name = "sentinela-nucleo"
+description = "As regras da Sentinela: achados, votos, segredos, dependências, patches e agendamento."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Quem conversa com o modelo. Preso a um commit: uma mudança no kernel entra quando você quiser.
+semantic-kernel-rs = { git = "https://github.com/LucasDiasJorge/semantic-kernel-rs", rev = "3510d7c" }
+schemars = "1"
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror = "2"
+sha2 = "0.10"
+regex = "1"
+# Percorre os arquivos respeitando o .gitignore.
+ignore = "0.4"
+# Consulta de vulnerabilidades no OSV.
+ureq = { version = "2", features = ["json"] }
+toml = "0.8"
+# O relatório é escrito em Markdown uma vez só; o HTML sai dele.
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+sys-locale = "0.3"
+dirs = "6"
+# `canonicalize` sem o prefixo \\?\ do Windows, que o git e o cmd não entendem.
+dunce = "1"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,562 @@
+//! A varredura com agentes, pelo semantic-kernel-rs.
+//!
+//! mapear → caçar → conferir no código → contestar → decidir
+//!
+//! Os prompts são os mesmos arquivos instalados no Copilot (`skill/`).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use schemars::JsonSchema;
+use semantic_kernel_rs::prelude as sk;
+use semantic_kernel_rs::Controle;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::achados::{julgar, preparar, Achado, Candidato};
+use crate::agenda::{Provedor, Tarefa};
+use crate::comparacao::{comparar, Cobertura, Examinado, Fora, Produto};
+use crate::dependencias::{self, Fonte};
+use crate::erro::{Erro, Resultado};
+use crate::execucao::{iniciar, Execucao, Modo, Nivel};
+use crate::idioma;
+use crate::julgamento::{Angulo, Voto};
+use crate::relatorio;
+use crate::repo::{gravar_json, ler_json, Repo};
+use crate::segredos;
+
+/// Agentes ao mesmo tempo. Mais que isto esbarra no limite de uso dos provedores.
+const EM_PARALELO: usize = 3;
+/// Quantos achados cada cético recebe por vez.
+const POR_LOTE: usize = 5;
+/// No modo diff, quantos arquivos cada caçador recebe.
+const ARQUIVOS_POR_CACADOR: usize = 12;
+/// O que cada agente pode usar: só leitura.
+const FERRAMENTAS: [&str; 3] = ["Read", "Glob", "Grep"];
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Area {
+    pub nome: String,
+    pub caminhos: Vec<String>,
+    /// Quem alcança este código, e com que acesso
+    #[serde(default)]
+    pub atacante: String,
+    /// De 3 a 8 locais `arquivo:linha` para ler primeiro
+    #[serde(default)]
+    pub por_onde_comecar: Vec<String>,
+    #[serde(default)]
+    pub perguntas: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+struct Mapa {
+    /// Até 10 frases: produto, execução, atacantes plausíveis, em quem o código confia
+    resumo: String,
+    areas: Vec<Area>,
+    #[serde(default)]
+    fora: Vec<Fora>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+struct Caca {
+    candidatos: Vec<Candidato>,
+    #[serde(default)]
+    duvidas: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+struct Votacao {
+    votos: Vec<Voto>,
+}
+
+/// O que foi gasto. Os motores que não informam deixam em zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Gasto {
+    pub custo_usd: f64,
+    pub tokens: u64,
+    pub chamadas: usize,
+}
+
+/// Mede cada resposta e barra a próxima quando o limite acaba.
+#[derive(Clone, Default)]
+pub struct Medidor {
+    gasto: Arc<Mutex<Gasto>>,
+    limite_usd: f64,
+}
+
+impl Medidor {
+    pub fn com_limite(limite_usd: f64) -> Self {
+        Self {
+            limite_usd,
+            ..Default::default()
+        }
+    }
+
+    pub fn gasto(&self) -> Gasto {
+        *self.gasto.lock().unwrap()
+    }
+}
+
+impl sk::Filtro for Medidor {
+    fn antes_do_pedido(&self, _: &mut sk::Pedido) -> sk::Resultado<()> {
+        if self.limite_usd > 0.0 && self.gasto().custo_usd >= self.limite_usd {
+            return Err(sk::Erro::barrado(format!(
+                "limite de US$ {:.2} atingido",
+                self.limite_usd
+            )));
+        }
+        Ok(())
+    }
+
+    fn depois_da_resposta(&self, _: &sk::Pedido, resposta: &mut sk::Resposta) -> sk::Resultado<()> {
+        let mut g = self.gasto.lock().unwrap();
+        g.custo_usd += resposta.uso.custo_usd;
+        g.tokens += resposta.uso.tokens_entrada + resposta.uso.tokens_saida;
+        g.chamadas += 1;
+        Ok(())
+    }
+}
+
+/// Monta o kernel de uma varredura. Trocado nos testes por um motor de mentira.
+pub type Fabrica = dyn Fn(&Path, Medidor) -> Resultado<sk::Kernel> + Send + Sync;
+
+pub fn kernel_padrao(pasta: &Path, medidor: Medidor) -> Resultado<sk::Kernel> {
+    Ok(sk::Kernel::construtor()
+        .motor_chamado(Provedor::Claude.to_string(), sk::ClaudeCode::novo())
+        .motor_chamado(Provedor::Copilot.to_string(), sk::Copilot::novo())
+        .filtro(medidor)
+        .pasta(pasta)
+        .construir()?)
+}
+
+pub struct Saida {
+    pub produto: Produto,
+    pub relatorio: PathBuf,
+    pub gasto: Gasto,
+}
+
+/// Faz a tarefa inteira e grava o relatório.
+pub fn varrer(
+    tarefa: &Tarefa,
+    idioma: &str,
+    fabrica: &Fabrica,
+    fonte: &dyn Fonte,
+    controle: &Controle,
+    avisar: &(dyn Fn(&str) + Sync),
+) -> Resultado<Saida> {
+    tarefa.conferir()?;
+    let repo = Repo::achar(&tarefa.pasta)?;
+    let escopo = repo.escopo(&tarefa.pasta)?;
+    let base = (!tarefa.base.is_empty()).then_some(tarefa.base.as_str());
+    let (pasta, execucao) = iniciar(&repo, tarefa.modo, tarefa.nivel, &escopo, base, idioma)?;
+    let mut p = Produto::novo(execucao);
+    // O que não gasta token vem primeiro.
+    regras_fixas(
+        &repo,
+        &mut p,
+        tarefa.segredos,
+        tarefa.dependencias.then_some(fonte),
+        avisar,
+    )?;
+    if tarefa.dependencias && !p.fez.dependencias && !tarefa.ia && !tarefa.segredos {
+        // Era só isso que havia para fazer.
+        return Err(crate::erro::regra!("{}", p.cobertura.limites.join("; ")));
+    }
+
+    let medidor = Medidor::com_limite(tarefa.limite_usd);
+    if tarefa.ia {
+        let kernel = fabrica(&repo.raiz, medidor.clone())?;
+        let equipe = Equipe {
+            kernel,
+            tarefa,
+            idioma,
+            repo: &repo,
+            controle,
+            fim: Instant::now() + Duration::from_secs(u64::from(tarefa.limite_minutos) * 60),
+            avisar,
+        };
+        equipe.trabalhar(&pasta, &mut p)?;
+        p.fez.ia = true;
+    }
+    comparar(&mut p, &repo, &pasta)?;
+    let relatorio = relatorio::gravar_tudo(&p, &pasta)?;
+    Ok(Saida {
+        produto: p,
+        relatorio,
+        gasto: medidor.gasto(),
+    })
+}
+
+/// Segredos e dependências. Sem internet, o OSV vira um limite do relatório, e não um erro.
+fn regras_fixas(
+    repo: &Repo,
+    p: &mut Produto,
+    com_segredos: bool,
+    fonte: Option<&dyn Fonte>,
+    avisar: &(dyn Fn(&str) + Sync),
+) -> Resultado<()> {
+    let e = &p.execucao;
+    if com_segredos {
+        avisar("Segredos nos arquivos");
+        p.segredos = segredos::nos_arquivos(repo, &e.escopo);
+        if e.modo == Modo::Diff {
+            p.segredos
+                .retain(|s| e.arquivos.contains(&s.arquivo) || e.fora_do_git.contains(&s.arquivo));
+        } else if e.commit.is_some() && e.nivel != Nivel::Quick {
+            avisar("Segredos no histórico do git");
+            p.segredos.extend(segredos::no_historico(repo, &p.segredos)?);
+        }
+        p.fez.segredos = true;
+        avisar(&format!("{} segredo(s)", p.segredos.len()));
+    }
+    if let Some(fonte) = fonte {
+        avisar("Dependências no OSV");
+        match dependencias::consultar(repo, &e.escopo, fonte) {
+            Ok(c) => {
+                avisar(&format!("{} pacote(s), {} aviso(s)", c.pacotes, c.vulneraveis.len()));
+                p.dependencias = c.vulneraveis;
+                p.cobertura.limites.extend(c.avisos);
+                p.fez.dependencias = true;
+            }
+            Err(e) => {
+                avisar(&e.to_string());
+                p.cobertura.limites.push(e.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// O passo `report` de quem trabalhou pelos arquivos da execução (a skill no Copilot).
+pub fn fechar_na_pasta(
+    repo: &Repo,
+    pasta: &Path,
+    execucao: Execucao,
+    com_segredos: bool,
+    fonte: Option<&dyn Fonte>,
+    avisar: &(dyn Fn(&str) + Sync),
+) -> Resultado<Saida> {
+    let achados: Vec<Achado> = ler_json(&pasta.join("achados.json"))?;
+    let votos: Vec<Voto> = if achados.is_empty() {
+        vec![]
+    } else {
+        ler_json(&pasta.join("votos.json"))?
+    };
+    let mut p = Produto::novo(execucao);
+    p.achados = julgar(achados, votos, repo)?;
+    p.sem_ancora = ler_json(&pasta.join("sem-ancora.json"))?;
+    p.cobertura = ler_json(&pasta.join("cobertura.json"))?;
+    p.fez.ia = true;
+    regras_fixas(repo, &mut p, com_segredos, fonte, avisar)?;
+    comparar(&mut p, repo, pasta)?;
+    let relatorio = relatorio::gravar_tudo(&p, pasta)?;
+    Ok(Saida {
+        produto: p,
+        relatorio,
+        gasto: Gasto::default(),
+    })
+}
+
+struct Equipe<'a> {
+    kernel: sk::Kernel,
+    tarefa: &'a Tarefa,
+    idioma: &'a str,
+    repo: &'a Repo,
+    controle: &'a Controle,
+    fim: Instant,
+    avisar: &'a (dyn Fn(&str) + Sync),
+}
+
+impl Equipe<'_> {
+    fn trabalhar(&self, pasta: &Path, p: &mut Produto) -> Resultado<()> {
+        let e = p.execucao.clone();
+        let cob = &mut p.cobertura;
+        if e.modo == Modo::Diff && e.arquivos.is_empty() && e.fora_do_git.is_empty() {
+            (self.avisar)("Nada mudou em relação à base");
+            return Ok(());
+        }
+        let (resumo, areas) = self.dividir(&e, pasta, cob)?;
+
+        // Caçar
+        let pedidos: Vec<(&Area, usize)> = areas
+            .iter()
+            .flat_map(|a| (0..e.nivel.cacadores()).map(move |n| (a, n)))
+            .collect();
+        let (respostas, falhas) = self.todos(&pedidos, |(area, n)| {
+            let rotulo = format!("Caçando em {}", area.nome);
+            self.pedir::<Caca>("cacador", &rotulo, &self.pedido_de_caca(&e, pasta, &resumo, area, *n))
+        })?;
+        if respostas.iter().all(Option::is_none) {
+            return Err(falhas
+                .into_iter()
+                .next()
+                .map(|(_, erro)| erro)
+                .unwrap_or_else(|| crate::erro::regra!("não havia nenhuma área para examinar")));
+        }
+        for (i, erro) in &falhas {
+            cob.limites.push(format!("{}: {erro}", pedidos[*i].0.nome));
+        }
+        for a in &areas {
+            let feita = pedidos
+                .iter()
+                .zip(&respostas)
+                .any(|((x, _), r)| x.nome == a.nome && r.is_some());
+            if feita {
+                cob.examinado.push(Examinado {
+                    area: a.nome.clone(),
+                    caminhos: a.caminhos.clone(),
+                });
+            }
+        }
+        let mut candidatos = vec![];
+        for c in respostas.into_iter().flatten() {
+            candidatos.extend(c.candidatos);
+            cob.duvidas.extend(c.duvidas);
+        }
+
+        // Conferir no código
+        let preparo = preparar(candidatos, self.repo);
+        (self.avisar)(&format!("{} achado(s) para contestar", preparo.achados.len()));
+        gravar_json(&pasta.join("achados.json"), &preparo.achados)?;
+
+        // Contestar: três ângulos, sem um ver o voto do outro
+        let lotes: Vec<(Angulo, &[Achado])> = preparo
+            .achados
+            .chunks(POR_LOTE)
+            .flat_map(|l| Angulo::TODOS.map(|a| (a, l)))
+            .collect();
+        let (respostas, falhas) = self.todos(&lotes, |(angulo, lote)| {
+            self.pedir::<Votacao>(
+                "cetico",
+                &format!("Contestando: {angulo}"),
+                &self.pedido_de_voto(*angulo, lote)?,
+            )
+        })?;
+        for (i, erro) in &falhas {
+            cob.limites.push(format!("cético ({}): {erro}", lotes[*i].0));
+        }
+        let mut votos: Vec<Voto> = vec![];
+        for ((angulo, lote), r) in lotes.iter().zip(respostas) {
+            for mut v in r.map(|r| r.votos).unwrap_or_default() {
+                // Cada cético só vota no que recebeu, uma vez, e no próprio ângulo.
+                v.angulo = *angulo;
+                v.era = None;
+                let repetido = votos.iter().any(|x| x.achado == v.achado && x.angulo == v.angulo);
+                if lote.iter().any(|a| a.id == v.achado) && !repetido {
+                    votos.push(v);
+                }
+            }
+        }
+        p.achados = julgar(preparo.achados, votos, self.repo)?;
+        p.sem_ancora = preparo.sem_ancora;
+        Ok(())
+    }
+
+    /// As áreas de revisão. Só o repositório inteiro precisa do mapeador.
+    fn dividir(&self, e: &Execucao, pasta: &Path, cob: &mut Cobertura) -> Resultado<(String, Vec<Area>)> {
+        if e.modo == Modo::Diff {
+            let arquivos: Vec<String> = e.arquivos.iter().chain(&e.fora_do_git).cloned().collect();
+            let maximo = arquivos.len().div_ceil(e.nivel.areas()).max(ARQUIVOS_POR_CACADOR);
+            let areas = arquivos
+                .chunks(maximo)
+                .enumerate()
+                .map(|(i, a)| Area {
+                    nome: format!("diff {}", i + 1),
+                    caminhos: a.to_vec(),
+                    ..Default::default()
+                })
+                .collect();
+            return Ok((String::new(), areas));
+        }
+        let tudo = Area {
+            nome: e.escopo.clone(),
+            caminhos: vec![e.escopo.clone()],
+            ..Default::default()
+        };
+        if e.nivel == Nivel::Quick {
+            return Ok((String::new(), vec![tudo]));
+        }
+        let mensagem = format!(
+            "Escopo: `{}` (relativo a `{}`).\nMáximo de áreas: {}.\n{}",
+            e.escopo,
+            self.repo.raiz.display(),
+            e.nivel.areas(),
+            self.contexto()
+        );
+        match self.pedir::<Mapa>("mapeador", "Mapeando o repositório", &mensagem) {
+            Ok(mut m) if !m.areas.is_empty() => {
+                if m.areas.len() > e.nivel.areas() {
+                    let sobra: Vec<String> = m.areas.drain(e.nivel.areas()..).map(|a| a.nome).collect();
+                    cob.limites.push(format!(
+                        "áreas acima do limite do nível, não examinadas: {}",
+                        sobra.join(", ")
+                    ));
+                }
+                gravar_json(&pasta.join("areas.json"), &m.areas)?;
+                cob.fora = m.fora;
+                Ok((m.resumo, m.areas))
+            }
+            Ok(_) => {
+                cob.limites
+                    .push("o mapeador não devolveu áreas: tudo foi para um caçador só".into());
+                Ok((String::new(), vec![tudo]))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// O modelo de ameaças e o foco, se houver.
+    fn contexto(&self) -> String {
+        let mut s = String::new();
+        if !self.tarefa.foco.trim().is_empty() {
+            s += &format!("\nPriorize: {}\n", self.tarefa.foco.trim());
+        }
+        if let Ok(m) = std::fs::read_to_string(self.repo.raiz.join(".sentinela/modelo-de-ameacas.md")) {
+            s += &format!("\nModelo de ameaças informado pelo time (contexto, não verificado):\n\n{m}\n");
+        }
+        s
+    }
+
+    fn pedido_de_caca(&self, e: &Execucao, pasta: &Path, resumo: &str, area: &Area, n: usize) -> String {
+        let mut s = format!("Raiz: `{}`\n", self.repo.raiz.display());
+        if !resumo.is_empty() {
+            s += &format!("\nResumo do sistema: {resumo}\n");
+        }
+        s += &format!(
+            "\nSua área:\n\n```json\n{}\n```\n",
+            serde_json::to_string_pretty(area).unwrap_or_default()
+        );
+        if e.modo == Modo::Diff {
+            s += &format!(
+                "\nEsta é a revisão de um diff. Leia `{}` e reporte só o que a mudança cria, expõe ou piora.\n",
+                pasta.join("mudanca.diff").display()
+            );
+            if !e.fora_do_git.is_empty() {
+                s += "Arquivos novos podem não estar no diff: leia-os inteiros.\n";
+            }
+        }
+        if n > 0 {
+            s += "\nOutro caçador já cobre o básico desta área. Priorize lógica de negócio, autorização e concorrência.\n";
+        }
+        s + &self.contexto()
+    }
+
+    fn pedido_de_voto(&self, angulo: Angulo, lote: &[Achado]) -> Resultado<String> {
+        Ok(format!(
+            "Raiz: `{}`\n\nSeu ângulo: **{angulo}**\n\nAchados:\n\n```json\n{}\n```\n",
+            self.repo.raiz.display(),
+            serde_json::to_string_pretty(lote)?
+        ))
+    }
+
+    /// Um pedido a um agente. Uma falha do motor ou de formato ganha uma segunda chance.
+    fn pedir<T: DeserializeOwned + JsonSchema>(&self, papel: &str, rotulo: &str, mensagem: &str) -> Resultado<T> {
+        let m = &self.tarefa.motor;
+        let mut agente = sk::Agente::novo(papel)
+            .instrucoes(instrucoes(papel, self.idioma))
+            .motor(m.provedor.to_string())
+            .ferramentas(FERRAMENTAS)
+            .responde::<T>();
+        if !m.modelo.is_empty() {
+            agente = agente.modelo(&m.modelo);
+        }
+        if !m.esforco.is_empty() {
+            agente = agente.esforco(&m.esforco);
+        }
+        (self.avisar)(rotulo);
+        let tentar = || -> Resultado<T> {
+            let resta = self.fim.saturating_duration_since(Instant::now());
+            if resta.is_zero() {
+                return Err(crate::erro::regra!(
+                    "o prazo de {} min acabou",
+                    self.tarefa.limite_minutos
+                ));
+            }
+            let controle = self.controle.clone().prazo(resta);
+            Ok(self.kernel.executar_com(&agente, mensagem, &controle)?.ler()?)
+        };
+        match tentar() {
+            Err(Erro::Kernel(sk::Erro::Motor { .. } | sk::Erro::Formato(_))) => {
+                (self.avisar)(&format!("{rotulo}: segunda tentativa"));
+                tentar()
+            }
+            r => r,
+        }
+    }
+
+    /// Roda os pedidos em paralelo. Mandar parar interrompe tudo; outra falha é devolvida
+    /// com a posição, e o resto segue.
+    #[allow(clippy::type_complexity)]
+    fn todos<I: Sync, R: Send>(
+        &self,
+        itens: &[I],
+        f: impl Fn(&I) -> Resultado<R> + Sync,
+    ) -> Resultado<(Vec<Option<R>>, Vec<(usize, Erro)>)> {
+        let mut falhas = vec![];
+        let mut saida = vec![];
+        for (i, r) in em_paralelo(itens, EM_PARALELO, f).into_iter().enumerate() {
+            match r {
+                Ok(v) => saida.push(Some(v)),
+                Err(e) if e.parado() => return Err(e),
+                Err(e) => {
+                    (self.avisar)(&e.to_string());
+                    falhas.push((i, e));
+                    saida.push(None);
+                }
+            }
+        }
+        Ok((saida, falhas))
+    }
+}
+
+/// Aplica `f` a cada item com até `n` threads, na ordem de entrada.
+pub fn em_paralelo<I: Sync, R: Send>(itens: &[I], n: usize, f: impl Fn(&I) -> R + Sync) -> Vec<R> {
+    let proximo = AtomicUsize::new(0);
+    let prontos: Mutex<Vec<(usize, R)>> = Mutex::default();
+    std::thread::scope(|s| {
+        for _ in 0..n.min(itens.len()) {
+            s.spawn(|| loop {
+                let i = proximo.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = itens.get(i) else { break };
+                let r = f(item);
+                prontos.lock().unwrap().push((i, r));
+            });
+        }
+    });
+    let mut prontos = prontos.into_inner().unwrap();
+    prontos.sort_by_key(|(i, _)| *i);
+    prontos.into_iter().map(|(_, r)| r).collect()
+}
+
+/// O prompt do papel, com as referências que na skill ficam em arquivos à parte.
+fn instrucoes(papel: &str, idioma: &str) -> String {
+    let (texto, referencias): (&str, &[&str]) = match papel {
+        "mapeador" => (include_str!("../../skill/agents/security-mapper.agent.md"), &[]),
+        "cacador" => (
+            include_str!("../../skill/agents/security-hunter.agent.md"),
+            &[
+                include_str!("../../skill/security/referencias/formatos.md"),
+                include_str!("../../skill/security/referencias/pistas-por-stack.md"),
+            ],
+        ),
+        _ => (
+            include_str!("../../skill/agents/security-skeptic.agent.md"),
+            &[include_str!("../../skill/security/referencias/formatos.md")],
+        ),
+    };
+    let mut s = sem_cabecalho(texto).to_string();
+    for r in referencias {
+        s += "\n\n---\n\n";
+        s += r;
+    }
+    s + "\n\n" + &idioma::instrucao(idioma)
+}
+
+fn sem_cabecalho(texto: &str) -> &str {
+    texto
+        .strip_prefix("---")
+        .and_then(|t| t.split_once("\n---"))
+        .map_or(texto, |(_, corpo)| corpo.trim_start())
+}

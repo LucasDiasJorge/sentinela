@@ -1,0 +1,17 @@
+[package]
+name = "sentinela-cli"
+description = "O programa `sentinela`: o que a skill /security executa, e a varredura pelo terminal."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "sentinela"
+path = "src/main.rs"
+
+[dependencies]
+sentinela-nucleo = { path = "../nucleo" }
+clap = { version = "4", features = ["derive"] }
+serde_json.workspace = true

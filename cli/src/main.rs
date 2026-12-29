@@ -1,0 +1,492 @@
+//! `sentinela`: traduz argumentos em chamadas do núcleo.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Args, Parser, Subcommand};
+use sentinela_nucleo::agenda::{pasta_dos_dados, Config, Motor, Provedor, Tarefa};
+use sentinela_nucleo::comparacao::{aceitar, Item, Produto};
+use sentinela_nucleo::dependencias::{consultar, Osv};
+use sentinela_nucleo::execucao::{abrir, iniciar, Modo, Nivel};
+use sentinela_nucleo::julgamento::Severidade;
+use sentinela_nucleo::repo::{com_barra, gravar_json, Repo};
+use sentinela_nucleo::varredura::{fechar_na_pasta, kernel_padrao, varrer, Saida};
+use sentinela_nucleo::{achados, idioma, instalacao, patch, sarif, segredos, Controle, Erro, Resultado};
+
+/// Saiu com problemas acima do limite pedido, e não por erro.
+const COM_PROBLEMAS: u8 = 3;
+
+#[derive(Parser)]
+#[command(
+    name = "sentinela",
+    version,
+    about = "Security review with AI agents, secrets and dependency checks"
+)]
+struct Linha {
+    #[command(subcommand)]
+    comando: Comando,
+}
+
+#[derive(Subcommand)]
+enum Comando {
+    /// Install the /security commands in GitHub Copilot
+    Setup {
+        /// Install in this repository's .github folder instead of your user folder
+        #[arg(long)]
+        repo: bool,
+        /// Remove the commands
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Check git, providers and the installed commands
+    Doctor,
+    /// Print the configured language, or the system's
+    Language,
+    /// Scan a repository from start to finish, without Copilot Chat
+    Scan(Varredura),
+    /// Find hard-coded secrets
+    Secrets {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Only what is staged for commit
+        #[arg(long)]
+        staged: bool,
+        /// Also search the whole git history
+        #[arg(long, conflicts_with = "staged")]
+        history: bool,
+    },
+    /// Find dependencies with known vulnerabilities (osv.dev)
+    Deps {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Accept a risk until a date
+    Accept {
+        run: PathBuf,
+        id: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, default_value_t = 90)]
+        days: u32,
+    },
+    /// Block commits that add a secret
+    #[command(subcommand)]
+    Hook(Trava),
+    /// Create a run folder (used by /security)
+    Start {
+        #[arg(long, default_value = "scan")]
+        mode: Modo,
+        #[arg(long, default_value = "normal")]
+        level: Nivel,
+        #[arg(long)]
+        scope: Option<PathBuf>,
+        #[arg(long)]
+        base: Option<String>,
+        #[arg(long)]
+        lang: Option<String>,
+    },
+    /// Import a SARIF file into a run (used by /security)
+    Import { run: PathBuf, sarif: PathBuf },
+    /// Check candidates against the code (used by /security)
+    Prepare { run: PathBuf },
+    /// Count votes and write the report (used by /security)
+    Report {
+        run: PathBuf,
+        #[arg(long)]
+        no_secrets: bool,
+        #[arg(long)]
+        no_deps: bool,
+    },
+    /// Fix workspace of a finding (used by /security)
+    #[command(subcommand)]
+    Patch(Oficina),
+    /// Remove the fix workspaces of a run
+    Clean { run: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum Trava {
+    Install,
+    Remove,
+}
+
+#[derive(Subcommand)]
+enum Oficina {
+    Open { run: PathBuf, id: String },
+    Show { run: PathBuf, id: String },
+    Close { run: PathBuf, id: String },
+}
+
+#[derive(Args)]
+struct Varredura {
+    #[arg(default_value = ".")]
+    path: PathBuf,
+    /// Review only the changes since this ref
+    #[arg(long, value_name = "REF")]
+    diff: Option<String>,
+    #[arg(long, default_value = "normal", help = "quick, normal or deep")]
+    level: Nivel,
+    #[arg(long, default_value = "claude", help = "claude or copilot")]
+    provider: Provedor,
+    /// Model name, as the provider calls it
+    #[arg(long, default_value = "")]
+    model: String,
+    /// low, medium, high...
+    #[arg(long, default_value = "")]
+    effort: String,
+    /// What to prioritize, in plain words
+    #[arg(long, default_value = "")]
+    focus: String,
+    /// Skip the AI agents: only secrets and dependencies
+    #[arg(long)]
+    no_ai: bool,
+    #[arg(long)]
+    no_secrets: bool,
+    #[arg(long)]
+    no_deps: bool,
+    /// Stop asking the model above this cost (Claude Code only)
+    #[arg(long, default_value_t = 0.0, value_name = "USD")]
+    max_cost: f64,
+    #[arg(long, default_value_t = 60)]
+    max_minutes: u32,
+    #[arg(long)]
+    lang: Option<String>,
+    /// Exit with code 3 if there is an open problem at this severity or above
+    #[arg(long, value_name = "SEVERITY")]
+    fail_on: Option<Severidade>,
+}
+
+fn main() -> ExitCode {
+    match rodar(Linha::parse().comando) {
+        Ok(codigo) => codigo,
+        Err(e) => {
+            eprintln!("erro: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn rodar(comando: Comando) -> Resultado<ExitCode> {
+    let aqui = Path::new(".");
+    match comando {
+        Comando::Setup { repo, remove } => setup(repo, remove)?,
+        Comando::Doctor => doctor()?,
+        Comando::Language => println!("{}", lingua(None)),
+        Comando::Scan(v) => return scan(v),
+        Comando::Secrets { path, staged, history } => {
+            let repo = Repo::achar(&path)?;
+            let mut achados = if staged {
+                segredos::no_commit_em_preparo(&repo)?
+            } else {
+                segredos::nos_arquivos(&repo, &repo.escopo(&path)?)
+            };
+            if history {
+                achados.extend(segredos::no_historico(&repo, &achados)?);
+            }
+            for s in &achados {
+                let onde = s
+                    .commit
+                    .as_ref()
+                    .map_or(String::new(), |c| format!(" (commit {})", &c[..12]));
+                println!(
+                    "{:<4} {:<8} {}:{}{onde}  {}",
+                    s.id, s.severidade, s.arquivo, s.linha, s.nome
+                );
+                println!("              {}", s.trecho);
+            }
+            if achados.is_empty() {
+                if !staged {
+                    println!("nenhum segredo encontrado");
+                }
+            } else {
+                eprintln!(
+                    "{} segredo(s). Falso positivo? Comente a linha com sentinela:allow",
+                    achados.len()
+                );
+                return Ok(ExitCode::from(COM_PROBLEMAS));
+            }
+        }
+        Comando::Deps { path } => {
+            let repo = Repo::achar(&path)?;
+            let c = consultar(&repo, &repo.escopo(&path)?, &Osv::novo())?;
+            for v in &c.vulneraveis {
+                println!(
+                    "{:<4} {:<8} {} {} -> {}  {}{}  {}",
+                    v.id,
+                    v.severidade,
+                    v.pacote,
+                    v.versao,
+                    v.corrigida.as_deref().unwrap_or("sem correção"),
+                    v.aviso,
+                    if v.dev { " (dev)" } else { "" },
+                    v.arquivo
+                );
+                println!("              {}", v.resumo);
+            }
+            c.avisos.iter().for_each(|a| eprintln!("aviso: {a}"));
+            println!("{} pacote(s), {} aviso(s)", c.pacotes, c.vulneraveis.len());
+        }
+        Comando::Accept { run, id, reason, days } => {
+            let (repo, pasta, _) = abrir(&run)?;
+            let a = aceitar(&repo, &pasta, &id, &reason, days)?;
+            println!("aceito até {}: {} ({})", a.ate, a.titulo, a.local);
+        }
+        Comando::Hook(Trava::Install) => {
+            println!(
+                "trava em {}",
+                segredos::instalar_trava(&Repo::achar(aqui)?, &std::env::current_exe()?)?
+            );
+        }
+        Comando::Hook(Trava::Remove) => {
+            let saiu = segredos::remover_trava(&Repo::achar(aqui)?)?;
+            println!(
+                "{}",
+                if saiu {
+                    "trava removida"
+                } else {
+                    "não havia trava da Sentinela"
+                }
+            );
+        }
+        Comando::Start {
+            mode,
+            level,
+            scope,
+            base,
+            lang,
+        } => {
+            let repo = Repo::achar(aqui)?;
+            let escopo = scope.map_or(Ok(".".into()), |s| repo.escopo(&s))?;
+            let (pasta, e) = iniciar(&repo, mode, level, &escopo, base.as_deref(), &lingua(lang))?;
+            println!("execução: {}", com_barra(&pasta));
+            println!("raiz: {}", com_barra(&repo.raiz));
+            println!(
+                "commit: {}{}",
+                e.commit.as_deref().unwrap_or("(sem git)"),
+                if e.alteracoes_locais {
+                    " + alterações locais"
+                } else {
+                    ""
+                }
+            );
+            if let Some(b) = &e.base {
+                println!("base: {b}, {} arquivo(s) no diff", e.arquivos.len());
+                e.arquivos.iter().for_each(|a| println!("  {a}"));
+                if !e.fora_do_git.is_empty() {
+                    println!("novos, fora do git e do diff:");
+                    e.fora_do_git.iter().for_each(|a| println!("  {a}"));
+                }
+            }
+        }
+        Comando::Import { run, sarif: arquivo } => {
+            let (repo, pasta, _) = abrir(&run)?;
+            let c = sarif::importar(&arquivo, &repo)?;
+            gravar_json(&pasta.join("candidatos.json"), &c)?;
+            println!("{} resultado(s) importado(s)", c.len());
+        }
+        Comando::Prepare { run } => {
+            let (repo, pasta, _) = abrir(&run)?;
+            let p = achados::preparar_na_pasta(&repo, &pasta)?;
+            println!(
+                "{} achado(s) para contestar, {} repetido(s), {} sem âncora",
+                p.achados.len(),
+                p.repetidos,
+                p.sem_ancora.len()
+            );
+            for a in &p.achados {
+                println!(
+                    "  {} {} {}:{} {}",
+                    a.id, a.dados.cwe, a.dados.arquivo, a.dados.linha, a.dados.titulo
+                );
+            }
+            for s in &p.sem_ancora {
+                println!("  sem âncora: {}:{} ({})", s.arquivo, s.linha, s.motivo);
+            }
+        }
+        Comando::Report {
+            run,
+            no_secrets,
+            no_deps,
+        } => {
+            let (repo, pasta, e) = abrir(&run)?;
+            let osv = Osv::novo();
+            let fonte = (!no_deps).then_some(&osv as _);
+            let s = fechar_na_pasta(&repo, &pasta, e, !no_secrets, fonte, &|l| eprintln!("· {l}"))?;
+            mostrar(&s);
+        }
+        Comando::Patch(o) => return oficina(o),
+        Comando::Clean { run } => {
+            let (repo, pasta, _) = abrir(&run)?;
+            println!("{} oficina(s) removida(s)", patch::limpar(&repo, &pasta)?);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// O pedido, o configurado no app ou o do sistema, nessa ordem.
+fn lingua(pedida: Option<String>) -> String {
+    let configurada = || Some(Config::ler(&pasta_dos_dados().ok()?).ok()?.idioma);
+    idioma::resolver(pedida.or_else(configurada).as_deref())
+}
+
+fn setup(no_repo: bool, remover: bool) -> Resultado<()> {
+    let destino = if no_repo {
+        instalacao::pasta_do_repositorio(Path::new("."))?
+    } else {
+        instalacao::pasta_do_usuario()?
+    };
+    if remover {
+        instalacao::remover(&destino)?;
+        println!("comandos removidos de {}", destino.display());
+        return Ok(());
+    }
+    // No repositório, o caminho desta máquina não serve para os colegas.
+    let chamada = if no_repo {
+        "sentinela".into()
+    } else {
+        instalacao::chamada(&std::env::current_exe()?)
+    };
+    let n = instalacao::instalar(&destino, &chamada)?;
+    println!("{n} arquivos em {}", destino.display());
+    println!("Reabra o VS Code e digite /security no chat do Copilot, no modo Agent.");
+    if no_repo {
+        println!("Cada pessoa do time precisa do sentinela no PATH.");
+    }
+    if instalacao::kit_antigo(&destino) {
+        println!("O kit antigo (/seguranca) ainda está instalado. Para tirá-lo, apague:");
+        println!("  {}", destino.join("skills/seguranca").display());
+        println!("  {}", destino.join("agents/seguranca-*.agent.md").display());
+    }
+    Ok(())
+}
+
+fn doctor() -> Resultado<()> {
+    let marca = |ok: bool| if ok { "ok   " } else { "falta" };
+    let git = sentinela_nucleo::repo::git(Path::new("."), &["--version"]);
+    println!("{} git", marca(git.is_ok()));
+    for p in Provedor::TODOS {
+        println!(
+            "{} {} (para varrer pelo terminal e pelo agendador)",
+            marca(p.instalado()),
+            p.programa()
+        );
+    }
+    let situacao = instalacao::situacao(&instalacao::pasta_do_usuario()?);
+    let texto = match situacao {
+        instalacao::Instalada::Sim => "ok    comandos /security no Copilot",
+        instalacao::Instalada::OutraVersao => "velho comandos /security de outra versão: rode sentinela setup",
+        instalacao::Instalada::Nao => "falta comandos /security no Copilot: rode sentinela setup",
+    };
+    println!("{texto}");
+    println!("      idioma: {}", lingua(None));
+    Ok(())
+}
+
+fn scan(v: Varredura) -> Resultado<ExitCode> {
+    let tarefa = Tarefa {
+        pasta: v.path,
+        modo: if v.diff.is_some() { Modo::Diff } else { Modo::Scan },
+        base: v.diff.unwrap_or_default(),
+        nivel: v.level,
+        foco: v.focus,
+        ia: !v.no_ai,
+        segredos: !v.no_secrets,
+        dependencias: !v.no_deps,
+        motor: Motor {
+            provedor: v.provider,
+            modelo: v.model,
+            esforco: v.effort,
+        },
+        limite_minutos: v.max_minutes,
+        limite_usd: v.max_cost,
+    };
+    let controle = Controle::novo().ao_progresso(|l| eprintln!("  {l}"));
+    let saida = varrer(
+        &tarefa,
+        &lingua(v.lang),
+        &kernel_padrao,
+        &Osv::novo(),
+        &controle,
+        &|l| eprintln!("· {l}"),
+    )?;
+    mostrar(&saida);
+    if saida.gasto.custo_usd > 0.0 {
+        println!(
+            "custo: US$ {:.2} em {} chamada(s)",
+            saida.gasto.custo_usd, saida.gasto.chamadas
+        );
+    }
+    let grave = v
+        .fail_on
+        .is_some_and(|limite| saida.produto.abertos().iter().any(|i| i.severidade >= limite));
+    Ok(if grave {
+        ExitCode::from(COM_PROBLEMAS)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn mostrar(s: &Saida) {
+    let p: &Produto = &s.produto;
+    let r = p.resumo();
+    println!(
+        "critical {}, high {}, medium {}, low {}; novos: {}; corrigidos: {}; inconclusivos: {}",
+        r.critical, r.high, r.medium, r.low, r.novos, r.corrigidos, r.inconclusivos
+    );
+    let mut itens: Vec<Item> = p.abertos();
+    itens.sort_by_key(|i| std::cmp::Reverse(i.severidade));
+    for i in itens.iter().take(20) {
+        let novo = if p.mudanca.novos.contains(&i.impressao) {
+            "novo"
+        } else {
+            ""
+        };
+        println!("  {:<4} {:<8} {novo:<4} {}  {}", i.id, i.severidade, i.local, i.titulo);
+    }
+    if itens.len() > 20 {
+        println!("  … mais {} no relatório", itens.len() - 20);
+    }
+    println!("relatório: {}", com_barra(&s.relatorio));
+}
+
+fn oficina(o: Oficina) -> Resultado<ExitCode> {
+    match o {
+        Oficina::Open { run, id } => {
+            let (repo, pasta, _) = abrir(&run)?;
+            let (oficina, mudou) = patch::abrir(&repo, &pasta, &id)?;
+            println!("oficina: {}", com_barra(&oficina));
+            if mudou {
+                println!("AVISO: o arquivo mudou desde a varredura; o patch pode não aplicar");
+            }
+        }
+        Oficina::Show { run, id } => {
+            let (_, pasta, _) = abrir(&run)?;
+            let p = patch::mostrar(&pasta, &id)?;
+            println!(
+                "diff: {}\nsha: {}\narquivos:\n{}",
+                com_barra(&p.diff),
+                p.sha,
+                p.arquivos
+            );
+        }
+        Oficina::Close { run, id } => {
+            let (repo, pasta, _) = abrir(&run)?;
+            match patch::fechar(&repo, &pasta, &id)? {
+                patch::Fecho::Recusado(motivos) => {
+                    println!("{id} recusado:\n  - {}", motivos.join("\n  - "));
+                    return Ok(ExitCode::from(COM_PROBLEMAS));
+                }
+                patch::Fecho::Aprovado { patch, aplica, testado } => {
+                    println!("patch: {}", com_barra(&patch));
+                    if !aplica {
+                        println!("AVISO: não aplica no checkout atual");
+                    }
+                    if !testado {
+                        println!("AVISO: nenhum teste do projeto cobriu a mudança");
+                    }
+                }
+            }
+        }
+    }
+    Ok::<_, Erro>(ExitCode::SUCCESS)
+}

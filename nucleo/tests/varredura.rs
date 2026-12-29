@@ -1,0 +1,282 @@
+//! A varredura e o agendador do começo ao fim, com um modelo de mentira.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use chrono::{Duration, Local};
+use semantic_kernel_rs::prelude::*;
+use sentinela_nucleo::agenda::{Agenda, Tarefa};
+use sentinela_nucleo::comparacao::aceitar;
+use sentinela_nucleo::dependencias::Fonte;
+use sentinela_nucleo::execucao::Nivel;
+use sentinela_nucleo::julgamento::Situacao;
+use sentinela_nucleo::repo::{git, Repo};
+use sentinela_nucleo::servico::{Estado, Servico};
+use sentinela_nucleo::varredura::{varrer, Medidor, Saida};
+use sentinela_nucleo::Erro as Falha;
+use serde_json::{json, Value};
+
+struct SemRede;
+impl Fonte for SemRede {
+    fn pedir(&self, _: &str, _: Option<Value>) -> Result<Value, Falha> {
+        Ok(json!({ "results": [] }))
+    }
+}
+
+fn projeto() -> tempfile::TempDir {
+    let t = tempfile::tempdir().unwrap();
+    let g = |a: &[&str]| git(t.path(), a).unwrap();
+    g(&["init", "-q"]);
+    g(&["config", "user.email", "t@t"]);
+    g(&["config", "user.name", "Teste"]);
+    g(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(
+        t.path().join("notas.js"),
+        "function nota(id) {\n  return db.find(id);\n}\n",
+    )
+    .unwrap();
+    g(&["add", "."]);
+    g(&["commit", "-qm", "a"]);
+    t
+}
+
+/// Responde como cada papel responderia.
+fn modelo(p: &Pedido, _: &Contexto) -> Resultado<Resposta> {
+    assert_eq!(p.ferramentas, ["Read", "Glob", "Grep"]);
+    let r = match p.agente.as_str() {
+        "mapeador" => json!({ "resumo": "r", "areas": [{ "nome": "Notas", "caminhos": ["notas.js"] }] }),
+        "cacador" => json!({ "candidatos": [
+            { "titulo": "Lê nota de outro", "arquivo": "notas.js", "linha": 9, "trecho": "return db.find(id);", "cwe": "CWE-639", "cenario": "troca o id", "acesso": "autenticado", "impacto": "alto" },
+            { "titulo": "Inventado", "arquivo": "notas.js", "linha": 1, "trecho": "eval(x)", "cwe": "CWE-95", "cenario": "c" }
+        ]}),
+        "cetico" => json!({ "votos": [
+            { "achado": "A1", "angulo": "alcance", "voto": "confirma", "evidencia": "notas.js:2", "acesso": "autenticado", "impacto": "alto" },
+            { "achado": "A9", "angulo": "alcance", "voto": "confirma", "evidencia": "notas.js:2" }
+        ]}),
+        outro => panic!("{outro}"),
+    };
+    Ok(Resposta::de_json(r).com_uso(Uso {
+        custo_usd: 0.10,
+        tokens_entrada: 100,
+        tokens_saida: 10,
+    }))
+}
+
+fn kernel(pasta: &Path, m: Medidor) -> Result<Kernel, Falha> {
+    Ok(Kernel::construtor()
+        .motor_chamado("claude", modelo)
+        .filtro(m)
+        .pasta(pasta)
+        .construir()?)
+}
+
+fn rodar(t: &Tarefa) -> Result<Saida, Falha> {
+    varrer(t, "pt-BR", &kernel, &SemRede, &Controle::novo(), &|_| {})
+}
+
+#[test]
+fn varre_compara_com_a_anterior_e_respeita_o_risco_aceito() {
+    let p = projeto();
+    let tarefa = Tarefa::nova(p.path().into());
+
+    let s = rodar(&tarefa).unwrap();
+    // O ângulo é o de quem foi perguntado: três votos iguais viram três ângulos.
+    assert_eq!(s.produto.achados.len(), 1);
+    assert_eq!(s.produto.achados[0].situacao, Situacao::Confirmado);
+    assert_eq!(s.produto.achados[0].achado.dados.linha, 2);
+    assert_eq!(s.produto.sem_ancora.len(), 1);
+    let r = s.produto.resumo();
+    assert_eq!((r.high, r.novos, s.gasto.chamadas), (1, 1, 5));
+    let texto = std::fs::read_to_string(s.relatorio.with_extension("md")).unwrap();
+    assert!(
+        texto.contains("Relatório de segurança") && texto.contains("**Alta**"),
+        "{texto}"
+    );
+
+    // De novo: o mesmo achado não é mais novo.
+    let s2 = rodar(&tarefa).unwrap();
+    assert_eq!((s2.produto.resumo().high, s2.produto.resumo().novos), (1, 0));
+
+    // Aceito com validade: some da conta.
+    let repo = Repo::achar(p.path()).unwrap();
+    let pasta = s2.relatorio.parent().unwrap();
+    assert!(aceitar(&repo, pasta, "A1", "curto", 30).is_err());
+    aceitar(&repo, pasta, "A1", "só a rede interna chega aqui", 30).unwrap();
+    let r = rodar(&tarefa).unwrap().produto.resumo();
+    assert_eq!((r.total(), r.aceitos), (0, 1));
+
+    // Corrigido no código: o relatório diz.
+    std::fs::write(
+        p.path().join("notas.js"),
+        "function nota(id, dono) {\n  return db.find({ id, dono });\n}\n",
+    )
+    .unwrap();
+    let s = rodar(&tarefa).unwrap();
+    assert!(s.produto.mudanca.sumiram[0].corrigido);
+    // Os relatórios não sujam o repositório; o risco aceito vai para o git.
+    let status = git(p.path(), &["status", "--porcelain", "-uall"]).unwrap();
+    assert!(
+        status.contains(".sentinela/riscos-aceitos.json") && !status.contains("execucoes/2"),
+        "{status}"
+    );
+}
+
+#[test]
+fn o_limite_de_custo_para_de_perguntar_e_o_relatorio_diz() {
+    let p = projeto();
+    let mut tarefa = Tarefa::nova(p.path().into());
+    tarefa.limite_usd = 0.15; // mapeador e caçador
+    let s = rodar(&tarefa).unwrap();
+    assert_eq!(s.gasto.chamadas, 2);
+    assert_eq!(s.produto.achados[0].situacao, Situacao::Inconclusivo);
+    assert!(s.produto.cobertura.limites.iter().any(|l| l.contains("0.15")));
+}
+
+#[test]
+fn provedor_que_nao_responde_e_falha_e_nao_relatorio_vazio() {
+    let p = projeto();
+    let mut tarefa = Tarefa::nova(p.path().into());
+    tarefa.nivel = Nivel::Quick;
+    let quebrado = |pasta: &Path, m: Medidor| {
+        let motor = |_: &Pedido, _: &Contexto| -> Resultado<Resposta> { Err(Erro::motor("Claude Code", "sem login")) };
+        Ok(Kernel::construtor()
+            .motor_chamado("claude", motor)
+            .filtro(m)
+            .pasta(pasta)
+            .construir()?)
+    };
+    let r = varrer(&tarefa, "pt", &quebrado, &SemRede, &Controle::novo(), &|_| {});
+    assert!(r.err().unwrap().to_string().contains("sem login"));
+}
+
+fn servico(dados: &Path) -> Arc<Servico> {
+    Arc::new(Servico::abrir(dados.into(), Box::new(kernel), Box::new(SemRede), Box::new(|| {})).unwrap())
+}
+
+fn agenda(pasta: &Path) -> Agenda {
+    Agenda {
+        id: String::new(),
+        nome: "Diária".into(),
+        ativa: true,
+        dias: (0..7).collect(),
+        hora: Local::now().format("%H:%M").to_string(),
+        tarefa: Tarefa::nova(pasta.into()),
+        atendida: Local::now(),
+    }
+}
+
+#[test]
+fn o_relogio_enfileira_uma_vez_e_so_avisa_do_que_e_novo() {
+    let (p, d) = (projeto(), tempfile::tempdir().unwrap());
+    let s = servico(d.path());
+    s.salvar_agenda(agenda(p.path())).unwrap();
+    assert_eq!(s.conferir_relogio(Local::now()).unwrap(), 0, "criar não dispara");
+
+    let amanha = Local::now() + Duration::days(1) + Duration::minutes(1);
+    assert_eq!(s.conferir_relogio(amanha).unwrap(), 1);
+    assert_eq!(
+        s.conferir_relogio(amanha).unwrap(),
+        0,
+        "o mesmo horário não dispara duas vezes"
+    );
+    let aviso = s.trabalhar().unwrap();
+    assert_eq!(aviso.job.estado, Estado::Concluido, "{:?}", aviso.job.erro);
+    assert!(aviso.mostrar && aviso.job.agendado && aviso.job.relatorio.unwrap().is_file());
+    assert!(s.trabalhar().is_none());
+
+    let id = s.config().agendas[0].id.clone();
+    s.rodar_agora(&id).unwrap();
+    assert!(s.rodar_agora(&id).is_err(), "já está na fila");
+    assert!(!s.trabalhar().unwrap().mostrar, "nada novo");
+
+    // Reabrir traz o histórico, e um job que ficou no meio aparece como interrompido.
+    s.rodar_agora(&id).unwrap();
+    drop(s);
+    let s = servico(d.path());
+    let estados: Vec<_> = s.jobs().iter().map(|j| j.estado).collect();
+    assert_eq!(estados, [Estado::Interrompido, Estado::Concluido, Estado::Concluido]);
+}
+
+#[test]
+fn parar_vale_para_o_que_roda_e_para_o_que_espera() {
+    let (p, d) = (projeto(), tempfile::tempdir().unwrap());
+    let chamadas = Arc::new(AtomicUsize::new(0));
+    let lento = {
+        let chamadas = chamadas.clone();
+        move |pasta: &Path, m: Medidor| {
+            let chamadas = chamadas.clone();
+            let motor = move |_: &Pedido, ctx: &Contexto| -> Resultado<Resposta> {
+                chamadas.fetch_add(1, Ordering::SeqCst);
+                loop {
+                    ctx.conferir()?;
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            };
+            Ok(Kernel::construtor()
+                .motor_chamado("claude", motor)
+                .filtro(m)
+                .pasta(pasta)
+                .construir()?)
+        }
+    };
+    let s = Arc::new(Servico::abrir(d.path().into(), Box::new(lento), Box::new(SemRede), Box::new(|| {})).unwrap());
+    s.salvar_agenda(agenda(p.path())).unwrap();
+    let mut outra = agenda(p.path());
+    outra.nome = "Outra".into();
+    let c = s.salvar_agenda(outra).unwrap();
+    let roda = s.rodar_agora(&c.agendas[0].id).unwrap();
+    let espera = s.rodar_agora(&c.agendas[1].id).unwrap();
+    let t = std::thread::spawn({
+        let s = s.clone();
+        move || s.trabalhar()
+    });
+    while chamadas.load(Ordering::SeqCst) == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    s.parar(&espera);
+    s.parar(&roda);
+    let aviso = t.join().unwrap().unwrap();
+    assert!(!aviso.mostrar);
+    assert_eq!(s.job(&roda).unwrap().estado, Estado::Parado);
+    assert_eq!(s.job(&espera).unwrap().estado, Estado::Parado);
+    assert!(s.trabalhar().is_none());
+}
+
+/// O caminho até o processo do Claude Code: modelo, esforço e ferramentas chegam lá.
+#[cfg(unix)]
+#[test]
+fn modelo_e_esforco_chegam_ao_claude_code() {
+    use std::os::unix::fs::PermissionsExt;
+    let (p, d) = (projeto(), tempfile::tempdir().unwrap());
+    let exe = d.path().join("claude");
+    let args = d.path().join("args");
+    std::fs::write(&exe, format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\ncat > /dev/null\necho '{}'\n",
+        args.display(),
+        json!({ "type": "result", "is_error": false, "result": "", "structured_output": { "candidatos": [] }, "total_cost_usd": 0.02 })
+    )).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let real = move |pasta: &Path, m: Medidor| {
+        Ok(Kernel::construtor()
+            .motor_chamado("claude", ClaudeCode::em(&exe))
+            .filtro(m)
+            .pasta(pasta)
+            .construir()?)
+    };
+    let mut tarefa = Tarefa::nova(p.path().into());
+    tarefa.nivel = Nivel::Quick;
+    tarefa.motor.modelo = "opus".into();
+    tarefa.motor.esforco = "high".into();
+    let s = varrer(&tarefa, "pt", &real, &SemRede, &Controle::novo(), &|_| {}).unwrap();
+    assert!((s.gasto.custo_usd - 0.02).abs() < 1e-9);
+    let a = std::fs::read_to_string(args).unwrap();
+    for esperado in [
+        "--model\nopus\n",
+        "--effort\nhigh\n",
+        "--tools\nRead,Glob,Grep\n",
+        "--permission-mode\ndefault\n",
+    ] {
+        assert!(a.contains(esperado), "{a}");
+    }
+}

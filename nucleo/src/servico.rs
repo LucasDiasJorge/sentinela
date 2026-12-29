@@ -1,0 +1,406 @@
+//! O agendador: relógio, fila de um por vez e histórico. O app só mostra.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use chrono::{DateTime, Local};
+use semantic_kernel_rs::Controle;
+use serde::{Deserialize, Serialize};
+
+use crate::agenda::{Agenda, Avisar, Config, Tarefa};
+use crate::comparacao::Resumo;
+use crate::dependencias::Fonte;
+use crate::erro::{regra, Resultado};
+use crate::idioma;
+use crate::repo::{gravar_json, ler_json, sha256};
+use crate::varredura::{varrer, Fabrica, Gasto};
+
+/// Quantos jobs ficam no histórico.
+const MAXIMO_DE_JOBS: usize = 200;
+/// Quantas linhas do log ficam em cada job.
+const MAXIMO_DO_LOG: usize = 300;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Estado {
+    Fila,
+    Rodando,
+    Concluido,
+    Falhou,
+    Parado,
+    /// O app fechou no meio.
+    Interrompido,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub id: String,
+    pub agenda: String,
+    pub nome: String,
+    /// Disparado pelo relógio, e não pelo botão.
+    pub agendado: bool,
+    pub tarefa: Tarefa,
+    pub estado: Estado,
+    pub criado: DateTime<Local>,
+    pub inicio: Option<DateTime<Local>>,
+    pub fim: Option<DateTime<Local>>,
+    pub erro: Option<String>,
+    pub resumo: Option<Resumo>,
+    pub gasto: Gasto,
+    pub relatorio: Option<PathBuf>,
+    pub log: Vec<String>,
+}
+
+/// O que contar ao usuário quando um job acaba.
+#[derive(Clone, Debug)]
+pub struct Aviso {
+    pub job: Job,
+    pub mostrar: bool,
+}
+
+struct Dentro {
+    config: Config,
+    jobs: Vec<Job>,
+    fila: VecDeque<String>,
+    atual: Option<(String, Controle)>,
+}
+
+pub struct Servico {
+    dados: PathBuf,
+    dentro: Mutex<Dentro>,
+    fabrica: Box<Fabrica>,
+    fonte: Box<dyn Fonte + Send>,
+    /// Chamado quando algo muda: a tela se atualiza.
+    ao_mudar: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Servico {
+    pub fn abrir(
+        dados: PathBuf,
+        fabrica: Box<Fabrica>,
+        fonte: Box<dyn Fonte + Send>,
+        ao_mudar: Box<dyn Fn() + Send + Sync>,
+    ) -> Resultado<Self> {
+        let config = Config::ler(&dados)?;
+        let mut jobs: Vec<Job> = std::fs::read_dir(dados.join("jobs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|i| i.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            // Um arquivo estragado não impede o app de abrir.
+            .filter_map(|p| ler_json(&p).ok())
+            .collect();
+        jobs.sort_by_key(|j| std::cmp::Reverse(j.criado));
+        let s = Self {
+            dados,
+            fabrica,
+            fonte,
+            ao_mudar,
+            dentro: Mutex::new(Dentro {
+                config,
+                jobs: vec![],
+                fila: VecDeque::new(),
+                atual: None,
+            }),
+        };
+        for j in &mut jobs {
+            if matches!(j.estado, Estado::Fila | Estado::Rodando) {
+                j.estado = Estado::Interrompido;
+                j.fim = j.fim.or(Some(Local::now()));
+                s.gravar_job(j)?;
+            }
+        }
+        s.dentro.lock().unwrap().jobs = jobs;
+        Ok(s)
+    }
+
+    pub fn config(&self) -> Config {
+        self.dentro.lock().unwrap().config.clone()
+    }
+
+    pub fn idioma(&self) -> String {
+        idioma::resolver(Some(&self.config().idioma))
+    }
+
+    /// Do mais novo para o mais velho.
+    pub fn jobs(&self) -> Vec<Job> {
+        self.dentro.lock().unwrap().jobs.clone()
+    }
+
+    pub fn job(&self, id: &str) -> Resultado<Job> {
+        let d = self.dentro.lock().unwrap();
+        d.jobs
+            .iter()
+            .find(|j| j.id == id)
+            .cloned()
+            .ok_or_else(|| regra!("esse job não existe mais"))
+    }
+
+    pub fn mudar_config(&self, f: impl FnOnce(&mut Config) -> Resultado<()>) -> Resultado<Config> {
+        let nova = {
+            let mut d = self.dentro.lock().unwrap();
+            let mut nova = d.config.clone();
+            f(&mut nova)?;
+            nova.gravar(&self.dados)?;
+            d.config = nova.clone();
+            nova
+        };
+        (self.ao_mudar)();
+        Ok(nova)
+    }
+
+    pub fn salvar_agenda(&self, mut a: Agenda) -> Resultado<Config> {
+        a.conferir()?;
+        a.nome = a.nome.trim().to_string();
+        // Mudar o horário não dispara o que já passou.
+        a.atendida = Local::now();
+        self.mudar_config(|c| {
+            if a.id.is_empty() {
+                a.id = novo_id(&a.nome);
+                c.agendas.push(a);
+            } else {
+                let velha = c
+                    .agendas
+                    .iter_mut()
+                    .find(|x| x.id == a.id)
+                    .ok_or_else(|| regra!("esse agendamento não existe mais"))?;
+                *velha = a;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn remover_agenda(&self, id: &str) -> Resultado<Config> {
+        self.mudar_config(|c| {
+            c.agendas.retain(|a| a.id != id);
+            Ok(())
+        })
+    }
+
+    pub fn pausar(&self, pausado: bool) -> Resultado<Config> {
+        self.mudar_config(|c| {
+            c.pausado = pausado;
+            // Ao voltar, não dispara de uma vez o que venceu durante a pausa.
+            c.agendas.iter_mut().for_each(|a| a.atendida = Local::now());
+            Ok(())
+        })
+    }
+
+    /// Põe na fila agora. O mesmo agendamento não entra duas vezes.
+    pub fn rodar_agora(&self, agenda: &str) -> Resultado<String> {
+        let a = self
+            .config()
+            .agendas
+            .into_iter()
+            .find(|a| a.id == agenda)
+            .ok_or_else(|| regra!("esse agendamento não existe mais"))?;
+        self.enfileirar(&a, false)?
+            .ok_or_else(|| regra!("\"{}\" já está na fila ou rodando", a.nome))
+    }
+
+    fn enfileirar(&self, a: &Agenda, agendado: bool) -> Resultado<Option<String>> {
+        let job = Job {
+            id: novo_id(&a.id),
+            agenda: a.id.clone(),
+            nome: a.nome.clone(),
+            agendado,
+            tarefa: a.tarefa.clone(),
+            estado: Estado::Fila,
+            criado: Local::now(),
+            inicio: None,
+            fim: None,
+            erro: None,
+            resumo: None,
+            gasto: Gasto::default(),
+            relatorio: None,
+            log: vec![],
+        };
+        {
+            let mut d = self.dentro.lock().unwrap();
+            let ocupado = |j: &Job| j.agenda == a.id && matches!(j.estado, Estado::Fila | Estado::Rodando);
+            if d.jobs.iter().any(ocupado) {
+                return Ok(None);
+            }
+            self.gravar_job(&job)?;
+            d.fila.push_back(job.id.clone());
+            d.jobs.insert(0, job.clone());
+            while d.jobs.len() > MAXIMO_DE_JOBS {
+                if let Some(velho) = d.jobs.pop() {
+                    let _ = std::fs::remove_file(self.arquivo_do_job(&velho.id));
+                }
+            }
+        }
+        (self.ao_mudar)();
+        Ok(Some(job.id))
+    }
+
+    /// Confere o relógio: põe na fila o que venceu.
+    pub fn conferir_relogio(&self, agora: DateTime<Local>) -> Resultado<usize> {
+        let c = self.config();
+        if c.pausado {
+            return Ok(0);
+        }
+        let vencidas: Vec<_> = c
+            .agendas
+            .iter()
+            .filter_map(|a| Some((a.clone(), a.vencida(agora)?)))
+            .collect();
+        for (a, quando) in &vencidas {
+            // Marca antes de enfileirar: uma falha não vira um laço.
+            self.mudar_config(|c| {
+                if let Some(x) = c.agendas.iter_mut().find(|x| x.id == a.id) {
+                    x.atendida = *quando;
+                }
+                Ok(())
+            })?;
+            self.enfileirar(a, true)?;
+        }
+        Ok(vencidas.len())
+    }
+
+    /// Para o job que está rodando ou tira da fila o que espera.
+    pub fn parar(&self, id: &str) {
+        {
+            let mut d = self.dentro.lock().unwrap();
+            if let Some((_, c)) = d.atual.as_ref().filter(|(atual, _)| atual == id) {
+                c.parar();
+            } else if d.fila.iter().any(|f| f == id) {
+                d.fila.retain(|f| f != id);
+                if let Some(j) = d.jobs.iter_mut().find(|j| j.id == id) {
+                    j.estado = Estado::Parado;
+                    j.fim = Some(Local::now());
+                    let _ = self.gravar_job(j);
+                }
+            }
+        }
+        (self.ao_mudar)();
+    }
+
+    /// Para o que roda e esvazia a fila: o app vai fechar.
+    pub fn encerrar(&self) {
+        let ids: Vec<String> = {
+            let d = self.dentro.lock().unwrap();
+            d.fila
+                .iter()
+                .cloned()
+                .chain(d.atual.iter().map(|(i, _)| i.clone()))
+                .collect()
+        };
+        ids.iter().for_each(|i| self.parar(i));
+    }
+
+    pub fn apagar_job(&self, id: &str) -> Resultado<()> {
+        {
+            let mut d = self.dentro.lock().unwrap();
+            let ativo = |j: &Job| j.id == id && matches!(j.estado, Estado::Fila | Estado::Rodando);
+            if d.jobs.iter().any(ativo) {
+                return Err(regra!("pare o job antes de apagar"));
+            }
+            if d.jobs.iter().any(|j| j.id == id) {
+                std::fs::remove_file(self.arquivo_do_job(id))?;
+                d.jobs.retain(|j| j.id != id);
+            }
+        }
+        (self.ao_mudar)();
+        Ok(())
+    }
+
+    /// Roda o próximo da fila até o fim. `None` se ela está vazia.
+    pub fn trabalhar(self: &Arc<Self>) -> Option<Aviso> {
+        let (job, controle) = {
+            let mut d = self.dentro.lock().unwrap();
+            let id = d.fila.pop_front()?;
+            let controle = Controle::novo().ao_progresso({
+                let (s, id) = (Arc::downgrade(self), id.clone());
+                move |linha| {
+                    if let Some(s) = s.upgrade() {
+                        s.registrar(&id, linha);
+                    }
+                }
+            });
+            d.atual = Some((id.clone(), controle.clone()));
+            let j = d.jobs.iter_mut().find(|j| j.id == id)?;
+            j.estado = Estado::Rodando;
+            j.inicio = Some(Local::now());
+            let _ = self.gravar_job(j);
+            (j.clone(), controle)
+        };
+        (self.ao_mudar)();
+
+        // Um pânico numa varredura não pode derrubar o agendador.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let avisar = |l: &str| self.registrar(&job.id, l);
+            varrer(
+                &job.tarefa,
+                &self.idioma(),
+                &self.fabrica,
+                self.fonte.as_ref(),
+                &controle,
+                &avisar,
+            )
+        }))
+        .unwrap_or_else(|_| Err(regra!("erro interno na varredura")));
+
+        let avisar = self.config().avisar;
+        let pronto = {
+            let mut d = self.dentro.lock().unwrap();
+            d.atual = None;
+            let j = d.jobs.iter_mut().find(|j| j.id == job.id)?;
+            j.fim = Some(Local::now());
+            match r {
+                Ok(s) => {
+                    j.estado = Estado::Concluido;
+                    j.resumo = Some(s.produto.resumo());
+                    j.gasto = s.gasto;
+                    j.relatorio = Some(s.relatorio);
+                }
+                Err(e) if e.parado() => j.estado = Estado::Parado,
+                Err(e) => {
+                    j.estado = Estado::Falhou;
+                    j.erro = Some(e.to_string());
+                }
+            }
+            let _ = self.gravar_job(j);
+            j.clone()
+        };
+        (self.ao_mudar)();
+        let novos = pronto.resumo.is_some_and(|r| r.novos > 0);
+        let mostrar = pronto.estado != Estado::Parado
+            && match avisar {
+                Avisar::Nunca => false,
+                Avisar::Sempre => true,
+                Avisar::Novos => novos || pronto.estado == Estado::Falhou,
+            };
+        Some(Aviso { job: pronto, mostrar })
+    }
+
+    fn registrar(&self, id: &str, linha: &str) {
+        {
+            let mut d = self.dentro.lock().unwrap();
+            let Some(j) = d.jobs.iter_mut().find(|j| j.id == id) else {
+                return;
+            };
+            j.log.push(format!("{} {linha}", Local::now().format("%H:%M:%S")));
+            if j.log.len() > MAXIMO_DO_LOG {
+                j.log.remove(0);
+            }
+        }
+        (self.ao_mudar)();
+    }
+
+    fn arquivo_do_job(&self, id: &str) -> PathBuf {
+        self.dados.join("jobs").join(format!("{id}.json"))
+    }
+
+    fn gravar_job(&self, j: &Job) -> Resultado<()> {
+        gravar_json(&self.arquivo_do_job(&j.id), j)
+    }
+}
+
+fn novo_id(semente: &str) -> String {
+    let agora = Local::now();
+    let hash = sha256(format!("{semente}{}", agora.timestamp_nanos_opt().unwrap_or_default()));
+    format!("{}-{}", agora.format("%Y%m%d%H%M%S"), &hash[..6])
+}

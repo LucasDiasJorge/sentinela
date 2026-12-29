@@ -1,0 +1,192 @@
+//! O repositório analisado: git, caminhos e leitura de arquivos.
+
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use crate::erro::{regra, Resultado};
+
+/// Arquivos maiores que isto não são código escrito à mão.
+const TAMANHO_MAXIMO: u64 = 2 * 1024 * 1024;
+
+/// Um programa externo, sem abrir janela preta no Windows.
+pub fn comando(programa: impl AsRef<OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(programa);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+    c
+}
+
+/// Roda o git e devolve a saída. Nunca pergunta senha.
+pub fn git(pasta: &Path, args: &[&str]) -> Resultado<String> {
+    let saida = comando("git")
+        .args(args)
+        .current_dir(pasta)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| regra!("não consegui rodar o git: {e}"))?;
+    if !saida.status.success() {
+        let motivo = String::from_utf8_lossy(&saida.stderr);
+        return Err(regra!("git {} falhou: {}", args.first().unwrap_or(&""), motivo.trim()));
+    }
+    Ok(String::from_utf8_lossy(&saida.stdout).trim_end().to_string())
+}
+
+type Linhas = Arc<Vec<String>>;
+
+pub struct Repo {
+    pub raiz: PathBuf,
+    linhas: Mutex<HashMap<PathBuf, Option<Linhas>>>,
+}
+
+impl Repo {
+    /// O repositório que contém a pasta. Fora do git, a própria pasta.
+    pub fn achar(pasta: &Path) -> Resultado<Self> {
+        let pasta = dunce::canonicalize(pasta).map_err(|_| regra!("a pasta não existe: {}", pasta.display()))?;
+        if !pasta.is_dir() {
+            return Err(regra!("não é uma pasta: {}", pasta.display()));
+        }
+        let raiz = match git(&pasta, &["rev-parse", "--show-toplevel"]) {
+            Ok(r) if !r.is_empty() => dunce::canonicalize(r)?,
+            _ => pasta,
+        };
+        Ok(Self {
+            raiz,
+            linhas: Mutex::default(),
+        })
+    }
+
+    pub fn git(&self, args: &[&str]) -> Resultado<String> {
+        git(&self.raiz, args)
+    }
+
+    pub fn commit(&self) -> Option<String> {
+        self.git(&["rev-parse", "--verify", "HEAD"]).ok()
+    }
+
+    /// O caminho de um arquivo que existe dentro da raiz. Recusa o que escapa dela,
+    /// inclusive por link simbólico.
+    pub fn arquivo(&self, relativo: &str) -> Option<(PathBuf, String)> {
+        if relativo.trim().is_empty() {
+            return None;
+        }
+        let real = dunce::canonicalize(self.raiz.join(relativo.replace('\\', "/"))).ok()?;
+        let rel = real.strip_prefix(&self.raiz).ok()?;
+        real.is_file().then(|| (real.clone(), com_barra(rel)))
+    }
+
+    /// As linhas de um arquivo, guardadas para a próxima vez. `None` se não for texto.
+    pub fn linhas(&self, caminho: &Path) -> Option<Linhas> {
+        if let Some(l) = self.linhas.lock().unwrap().get(caminho) {
+            return l.clone();
+        }
+        let linhas = ler_texto(caminho).map(|t| Arc::new(t.lines().map(str::to_string).collect::<Vec<_>>()));
+        self.linhas
+            .lock()
+            .unwrap()
+            .insert(caminho.to_path_buf(), linhas.clone());
+        linhas
+    }
+
+    /// O texto da linha (a primeira é 1), se o arquivo e a linha existirem.
+    pub fn linha(&self, relativo: &str, numero: usize) -> Option<String> {
+        let (caminho, _) = self.arquivo(relativo)?;
+        self.linhas(&caminho)?.get(numero.checked_sub(1)?).cloned()
+    }
+
+    /// Todos os arquivos do escopo, fora os ignorados pelo git e os da própria Sentinela.
+    pub fn arquivos(&self, escopo: &str) -> Vec<String> {
+        let mut saida: Vec<String> = ignore::WalkBuilder::new(self.raiz.join(escopo))
+            .hidden(false)
+            .require_git(false)
+            .filter_entry(|e| e.file_name() != ".git" && e.file_name() != ".sentinela")
+            .build()
+            .flatten()
+            .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+            .filter_map(|e| Some(com_barra(e.path().strip_prefix(&self.raiz).ok()?)))
+            .collect();
+        saida.sort();
+        saida
+    }
+
+    /// Transforma o caminho do usuário num escopo relativo à raiz (`.` = tudo).
+    pub fn escopo(&self, caminho: &Path) -> Resultado<String> {
+        let real = dunce::canonicalize(caminho).map_err(|_| regra!("o caminho não existe: {}", caminho.display()))?;
+        let rel = real
+            .strip_prefix(&self.raiz)
+            .map_err(|_| regra!("{} fica fora do repositório", caminho.display()))?;
+        let rel = com_barra(rel);
+        Ok(if rel.is_empty() { ".".into() } else { rel })
+    }
+}
+
+/// O conteúdo de um arquivo de texto. `None` para binário, grande demais ou ilegível.
+pub fn ler_texto(caminho: &Path) -> Option<String> {
+    if std::fs::metadata(caminho).ok()?.len() > TAMANHO_MAXIMO {
+        return None;
+    }
+    let bytes = std::fs::read(caminho).ok()?;
+    if bytes.iter().take(8000).any(|b| *b == 0) {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Caminho com `/` em qualquer sistema.
+pub fn com_barra(caminho: &Path) -> String {
+    let texto = caminho.to_string_lossy();
+    if cfg!(windows) {
+        texto.replace('\\', "/")
+    } else {
+        texto.into_owned()
+    }
+}
+
+pub fn sha256(dado: impl AsRef<[u8]>) -> String {
+    Sha256::digest(dado).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Tudo numa linha, com um espaço só.
+pub fn compacto(texto: &str) -> String {
+    texto.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Corta em `max` caracteres.
+pub fn encurtar(texto: &str, max: usize) -> String {
+    if texto.chars().count() <= max {
+        return texto.to_string();
+    }
+    texto.chars().take(max).collect::<String>() + "…"
+}
+
+pub fn ler_json<T: DeserializeOwned>(caminho: &Path) -> Resultado<T> {
+    let texto = std::fs::read_to_string(caminho).map_err(|e| regra!("não consegui ler {}: {e}", caminho.display()))?;
+    // O PowerShell grava com BOM.
+    serde_json::from_str(texto.trim_start_matches('\u{feff}'))
+        .map_err(|e| regra!("JSON inválido em {}: {e}", caminho.display()))
+}
+
+/// Grava num arquivo ao lado e troca: uma queda no meio não deixa um JSON pela metade.
+pub fn gravar(caminho: &Path, texto: &str) -> Resultado<()> {
+    if let Some(pasta) = caminho.parent() {
+        std::fs::create_dir_all(pasta)?;
+    }
+    let mut nome = caminho.file_name().unwrap_or_default().to_os_string();
+    nome.push(".tmp");
+    let provisorio = caminho.with_file_name(nome);
+    std::fs::write(&provisorio, texto)?;
+    std::fs::rename(&provisorio, caminho)?;
+    Ok(())
+}
+
+pub fn gravar_json(caminho: &Path, dado: &impl Serialize) -> Resultado<()> {
+    gravar(caminho, &(serde_json::to_string_pretty(dado)? + "\n"))
+}
