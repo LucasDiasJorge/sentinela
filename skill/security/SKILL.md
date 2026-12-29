@@ -1,7 +1,7 @@
 ---
 name: security
 description: Revisão de segurança do código com vários agentes. Comandos scan (repositório ou pasta), diff (mudanças da branch ou do PR), triage (achados de um SARIF), fix (patch para um achado confirmado), threats (modelo de ameaças), secrets (segredos no código e no histórico), deps (dependências vulneráveis), accept (aceitar um risco com motivo e validade). Use quando pedirem para procurar vulnerabilidades, auditar segurança, achar senhas ou chaves no código, checar dependências, validar achados de scanner ou corrigir um achado.
-argument-hint: "scan [path] | diff [base] | triage <file.sarif> | fix [A1 A2] | threats | secrets | deps | accept <id>  (+ quick | normal | deep)"
+argument-hint: "scan [paths] | diff [base] | triage <file.sarif> | fix [A1 A2] | threats | secrets | deps | accept <id>  (+ quick | normal | deep)"
 ---
 
 # Security
@@ -18,7 +18,7 @@ Responda no idioma em que o usuário escreve nesta conversa. Se ele só mandou u
 
 | Comando | Leia e siga |
 | --- | --- |
-| `scan [pasta]` | [etapas/scan.md](etapas/scan.md) |
+| `scan [pastas]` | [etapas/scan.md](etapas/scan.md) |
 | `diff [base]` | [etapas/diff.md](etapas/diff.md) |
 | `triage <arquivo>` | [etapas/triage.md](etapas/triage.md) |
 | `fix [ids]` | [etapas/fix.md](etapas/fix.md) |
@@ -61,6 +61,12 @@ Cada caçador trabalha com roteiros de `especialistas/`, um por assunto:
 | [`ia-e-agentes`](especialistas/ia-e-agentes.md) | texto hostil no prompt, ferramenta com poder demais, saída do modelo usada como confiável, custo |
 
 `sentinela specialists [pasta]` diz quais têm trabalho nesse código e onde apareceram. Quem escolhe os de cada área é o mapeador. Se o usuário pedir um assunto ("só a parte fiscal", "foque em autorização"), use só esses roteiros em todas as áreas.
+
+## Vários projetos
+
+`scan` aceita mais de uma pasta (`scan ../api ../portal`), e a janela do VS Code pode ter várias abertas. Se forem repositórios diferentes, faça a etapa inteira em cada um, um depois do outro, com o terminal na raiz dele: cada projeto tem a própria execução e o próprio relatório. O aviso de custo é um só, com a soma de todos. Se um falhar, siga para o próximo e diga qual ficou de fora. No fim, dê o resumo por projeto e o total.
+
+Se o usuário pedir "todos os projetos" sem dizer quais, liste os que você encontrou e confirme antes de começar.
 
 ## Regras que valem sempre
 

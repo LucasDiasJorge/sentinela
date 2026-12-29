@@ -18,6 +18,7 @@ Encontrar vulnerabilidades no código com agentes de IA, de dois jeitos que usam
 | Agendador em Rust na bandeja | `app/`, em Tauri 2 |
 | Tela dos jobs | Aba **Jobs**: situação, duração, custo, achados novos, relatório e log |
 | Relatório pesquisável e com filtros | A mesma tela no app e no `relatorio.html` |
+| Vários projetos | Um agendamento com várias pastas, um job por projeto e um relatório que reúne todos |
 | App mais especialista | Dez roteiros por assunto, usados pelo app e pelo `/security` |
 | Provedor, modelo e esforço | `semantic-kernel-rs`, com os motores Claude Code e Copilot |
 

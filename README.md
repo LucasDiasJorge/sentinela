@@ -32,7 +32,7 @@ Modo **Agent**, com um modelo Claude no seletor.
 
 | Comando | O que faz |
 | --- | --- |
-| `/security scan [pasta]` | procura vulnerabilidades no repositório ou em uma pasta |
+| `/security scan [pastas]` | procura vulnerabilidades no repositório, em uma pasta ou em vários projetos |
 | `/security diff [base]` | revisa só o que mudou na branch |
 | `/security triage resultado.sarif` | confere achados de outro scanner |
 | `/security fix A1` | gera um patch em uma cópia separada, revisado por outro agente |
@@ -87,10 +87,15 @@ Relatórios de versões passadas ganham a página nova quando você os abre pelo
 
 ## Agendado
 
-Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, escolha a pasta, os dias, a hora, o **provedor** (Claude Code ou Copilot), o **modelo** e o **esforço**. A lista de modelos do Copilot vem do CLI instalado; quais funcionam depende do seu plano.
+Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, escolha um ou mais projetos, os dias, a hora, o **provedor** (Claude Code ou Copilot), o **modelo** e o **esforço**. A lista de modelos do Copilot vem do CLI instalado; quais funcionam depende do seu plano.
 
 ![Formulário de agendamento](docs/prints/agendamento.png)
 
+- **Vários projetos:** em **Adicionar pastas**, escolha várias de uma vez, ou a pasta que guarda todos os repositórios. Cada um é varrido em separado e mantém o próprio relatório. No fim, um relatório reúne todos, com filtro por projeto, e vem um aviso só. Se um falhar, os outros seguem, e o reunido diz qual faltou.
+
+![Vários projetos em um agendamento, com dados de exemplo](docs/prints/projetos.png)
+
+- Os limites de tempo e de custo valem para cada projeto.
 - Roda um job por vez. Se o computador estava desligado na hora, roda ao ligar, até 12 horas depois.
 - **Jobs** mostra o que já rodou. Abra um para pesquisar no relatório dele, e ver o custo e o log.
 - Os temas são os do [Crivo](https://github.com/LucasDiasJorge/Crivo), no ícone do pé da lateral.
@@ -105,6 +110,8 @@ O `sentinela.exe` fica na pasta do app (`%LOCALAPPDATA%\Sentinela`).
 
 ```sh
 sentinela scan src --provider claude --model opus --effort high --fail-on high
+sentinela scan ../api ../portal --combined todos.html
+sentinela scan C:\projetos          # a pasta que guarda os repositórios: varre todos
 sentinela scan --diff main --level quick --max-cost 2
 sentinela scan --specialist documentos-fiscais
 sentinela specialists               # quais têm trabalho neste código, e onde
@@ -124,7 +131,7 @@ sentinela doctor
 | --- | --- |
 | Relatórios (`.html`, `.md`, `.sarif`, `.json`) e patches | `.sentinela/execucoes/` do repositório analisado, ignorado pelo git |
 | Riscos aceitos e modelo de ameaças | `.sentinela/` do repositório, para versionar |
-| Agendamentos, histórico e instalador baixado | `%LOCALAPPDATA%\Sentinela` |
+| Agendamentos, histórico, relatórios reunidos e instalador baixado | `%LOCALAPPDATA%\Sentinela` |
 
 ## Antes de confiar
 

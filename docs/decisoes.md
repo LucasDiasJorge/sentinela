@@ -16,6 +16,7 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 | V8 | Atualização automática |
 | V9 | Relatório com pesquisa e filtros |
 | V10 | O app e a skill com a mesma estrutura de especialistas |
+| V11 | Vários projetos por agendamento |
 
 ## Decididas pela IA, para você revisar
 
@@ -93,4 +94,10 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 ### A15. A evolução só compara execuções iguais
 - **Por quê:** se uma execução não olhou dependências, o total cai sem que nada tenha melhorado. Entram na evolução as do mesmo alvo que fizeram as mesmas checagens, até 14.
 - **Limite:** o nível (`quick`, `normal`, `deep`) não separa. Uma varredura mais funda pode subir o total só por ter procurado mais.
+- **Situação:** em vigor.
+
+### A16. Um job por projeto, reunidos por lote
+- **Por quê:** a comparação com a execução anterior, os riscos aceitos e o `/security fix` dependem do repositório. Varrer todos como um só perderia isso. Cada projeto tem o próprio job, e os disparados juntos levam o mesmo `lote`.
+- **Relatório reunido:** é montado na hora, a partir do de cada projeto, e fica na pasta de dados do app. Ele leva o caminho dos repositórios, para abrir o código no VS Code: tire-o antes de mandar o arquivo para alguém, ou mande o de cada projeto, que não leva.
+- **Um por vez:** projetos em paralelo multiplicariam as chamadas ao provedor e bateriam no limite de uso.
 - **Situação:** em vigor.
