@@ -364,7 +364,8 @@ const montarRelatorio = (() => {
       const p = new URLSearchParams();
       for (const [k, v] of Object.entries(f)) if (String(v) !== String(PADRAO[k])) p.set(k, String(v));
       if (atual && ladoALado) p.set("item", atual.chave);
-      history.replaceState(null, "", `#${p}`);
+      // Numa pré-visualização isolada (chat, e-mail), o navegador não deixa mexer no endereço.
+      try { history.replaceState(null, "", `#${p}`); } catch { /* o relatório funciona igual, só não guarda a vista */ }
     }
     function doEndereco() {
       const p = new URLSearchParams(location.hash.slice(1));
