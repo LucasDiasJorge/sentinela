@@ -7,7 +7,19 @@ Revisão de segurança do código com agentes de IA, de dois jeitos:
 
 Cada área do código é examinada por [especialistas](#especialistas) no que existe nela. Cada achado passa depois por três agentes que tentam derrubá-lo, cada um por um ângulo. O programa confere se a linha citada existe, conta os votos e calcula a severidade. Nada é corrigido, commitado ou enviado sozinho.
 
-![Aba Jobs, com dados de exemplo](docs/prints/jobs.png)
+## Uma análise do início ao fim
+
+![Passo a passo no app: criar o agendamento, escolher a pasta e o modelo, rodar, ler o relatório e copiar o comando de correção](docs/prints/analise.gif)
+
+1. Em **Jobs**, clique em **Novo agendamento**.
+2. Dê um nome e, em **Adicionar pastas**, escolha a do projeto.
+3. Escolha quem analisa: Claude Code ou Copilot.
+4. Salve e clique em **Rodar agora**.
+5. Abra o job para acompanhar.
+6. No relatório, filtre, pesquise e abra um achado.
+7. Clique em **Copiar comando de correção** e cole no chat do Copilot, com o projeto aberto. O patch sai em uma cópia separada, e quem aplica é você.
+
+Os dados são de exemplo, e a varredura está acelerada.
 
 ## Instalar
 
@@ -105,6 +117,9 @@ Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, 
 - Os limites de tempo e de custo valem para cada projeto.
 - Roda um job por vez. Se o computador estava desligado na hora, roda ao ligar, até 12 horas depois.
 - **Jobs** mostra o que já rodou. Abra um para pesquisar no relatório dele, e ver o custo e o log.
+
+![Aba Jobs, com dados de exemplo](docs/prints/jobs.png)
+
 - Os temas são os do [Crivo](https://github.com/LucasDiasJorge/Crivo), no ícone do pé da lateral.
 - O **custo máximo** só funciona com o Claude Code. O Copilot CLI não informa quanto gastou.
 - O clique com o botão direito traz **Rodar agora**, **Pausar agendamentos** e **Sair**.
