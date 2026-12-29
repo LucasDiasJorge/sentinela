@@ -30,8 +30,20 @@ const SKILL: &[(&str, &str)] = arquivos![
     "security/etapas/deps.md",
     "security/etapas/accept.md",
     "security/referencias/formatos.md",
-    "security/referencias/pistas-por-stack.md",
 ];
+/// Arquivos de versões passadas, que uma atualização tira.
+const APOSENTADOS: &[&str] = &["security/referencias/pistas-por-stack.md"];
+
+/// Todos os da skill, com os roteiros dos especialistas.
+fn da_skill() -> impl Iterator<Item = (String, &'static str)> {
+    let especialistas = crate::especialistas::FONTES
+        .iter()
+        .map(|(id, texto)| (format!("security/especialistas/{id}.md"), *texto));
+    SKILL
+        .iter()
+        .map(|(nome, texto)| (nome.to_string(), *texto))
+        .chain(especialistas)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -69,14 +81,19 @@ pub fn instalar(destino: &Path, chamada: &str) -> Resultado<usize> {
     for (nome, texto) in AGENTES {
         gravar(&destino.join(nome), texto)?;
     }
-    for (nome, texto) in SKILL {
+    let mut n = 1; // o versao.txt
+    for (nome, texto) in da_skill() {
         gravar(&destino.join("skills").join(nome), &texto.replace(LUGAR, chamada))?;
+        n += 1;
+    }
+    for nome in APOSENTADOS {
+        let _ = std::fs::remove_file(destino.join("skills").join(nome));
     }
     gravar(
         &destino.join("skills/security/versao.txt"),
         &format!("{}\n", crate::VERSAO),
     )?;
-    Ok(AGENTES.len() + SKILL.len() + 1)
+    Ok(AGENTES.len() + n)
 }
 
 pub fn situacao(destino: &Path) -> Instalada {
@@ -96,12 +113,17 @@ pub fn remover(destino: &Path) -> Resultado<()> {
         let _ = std::fs::remove_file(destino.join(nome));
     }
     let skill = destino.join("skills");
-    for (nome, _) in SKILL {
+    for (nome, _) in da_skill() {
         let _ = std::fs::remove_file(skill.join(nome));
     }
     let _ = std::fs::remove_file(skill.join("security/versao.txt"));
     // Só saem se ficaram vazias: um arquivo seu dentro delas continua lá.
-    for pasta in ["security/etapas", "security/referencias", "security"] {
+    for pasta in [
+        "security/etapas",
+        "security/referencias",
+        "security/especialistas",
+        "security",
+    ] {
         let _ = std::fs::remove_dir(skill.join(pasta));
     }
     Ok(())
@@ -122,6 +144,10 @@ mod testes {
         assert_eq!(situacao(t.path()), Instalada::Nao);
         instalar(t.path(), "\"/opt/sentinela\"").unwrap();
         assert_eq!(situacao(t.path()), Instalada::Sim);
+        assert!(t
+            .path()
+            .join("skills/security/especialistas/documentos-fiscais.md")
+            .is_file());
         let skill = std::fs::read_to_string(t.path().join("skills/security/SKILL.md")).unwrap();
         assert!(skill.contains("\"/opt/sentinela\"") && !skill.contains(LUGAR));
         let meu = t.path().join("skills/security/notas.md");
@@ -130,6 +156,14 @@ mod testes {
         assert!(meu.exists());
         assert!(!t.path().join("agents/security-hunter.agent.md").exists());
         assert_eq!(situacao(t.path()), Instalada::Nao);
+    }
+
+    #[test]
+    fn a_skill_apresenta_todos_os_especialistas() {
+        for e in crate::especialistas::todos() {
+            let linha = format!("| [`{0}`](especialistas/{0}.md) | {1} |", e.id, e.cobre);
+            assert!(SKILL[0].1.contains(&linha), "{linha}");
+        }
     }
 
     /// O Copilot ignora em silêncio uma skill com cabeçalho inválido.

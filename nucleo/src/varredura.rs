@@ -20,6 +20,7 @@ use crate::agenda::{Provedor, Tarefa};
 use crate::comparacao::{comparar, Cobertura, Examinado, Fora, Produto};
 use crate::dependencias::{self, Fonte};
 use crate::erro::{Erro, Resultado};
+use crate::especialistas::{por_id, Especialista, Indicios, POR_CACADOR};
 use crate::execucao::{iniciar, Execucao, Modo, Nivel};
 use crate::idioma;
 use crate::julgamento::{Angulo, Voto};
@@ -48,6 +49,9 @@ pub struct Area {
     pub por_onde_comecar: Vec<String>,
     #[serde(default)]
     pub perguntas: Vec<String>,
+    /// Até 3 ids do catálogo recebido, do mais para o menos importante nesta área
+    #[serde(default)]
+    pub especialistas: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -277,16 +281,36 @@ impl Equipe<'_> {
             (self.avisar)("Nada mudou em relação à base");
             return Ok(());
         }
-        let (resumo, areas) = self.dividir(&e, pasta, cob)?;
+        let indicios = self.indicios(&e);
+        let (resumo, areas) = self.dividir(&e, pasta, &indicios, cob)?;
 
-        // Caçar
-        let pedidos: Vec<(&Area, usize)> = areas
+        // Caçar: cada área com os especialistas dela
+        let pedidos: Vec<(&Area, Vec<&'static Especialista>)> = areas
             .iter()
-            .flat_map(|a| (0..e.nivel.cacadores()).map(move |n| (a, n)))
+            .flat_map(|a| {
+                // A escolha do usuário vale mais que a do mapeador.
+                let da_tarefa = &self.tarefa.especialistas;
+                let (pedidos, limite) = if da_tarefa.is_empty() {
+                    (&a.especialistas, POR_CACADOR)
+                } else {
+                    (da_tarefa, da_tarefa.len())
+                };
+                let mut quem = indicios.escolher(pedidos, &a.caminhos, limite);
+                if quem.is_empty() {
+                    // Sem indício nenhum, os dois assuntos que valem para qualquer código.
+                    quem = ["autorizacao", "injecao"].into_iter().filter_map(por_id).collect();
+                }
+                let por_vez = if e.nivel.um_por_especialista() { 1 } else { POR_CACADOR };
+                quem.chunks(por_vez).map(|q| (a, q.to_vec())).collect::<Vec<_>>()
+            })
             .collect();
-        let (respostas, falhas) = self.todos(&pedidos, |(area, n)| {
-            let rotulo = format!("Caçando em {}", area.nome);
-            self.pedir::<Caca>("cacador", &rotulo, &self.pedido_de_caca(&e, pasta, &resumo, area, *n))
+        let (respostas, falhas) = self.todos(&pedidos, |(area, quem)| {
+            let nomes: Vec<_> = quem.iter().map(|q| q.nome(self.idioma)).collect();
+            self.pedir::<Caca>(
+                Papel::Cacador(quem),
+                &format!("Caçando em {} ({})", area.nome, nomes.join(", ")),
+                &self.pedido_de_caca(&e, pasta, &resumo, area),
+            )
         })?;
         if respostas.iter().all(Option::is_none) {
             return Err(falhas
@@ -299,21 +323,34 @@ impl Equipe<'_> {
             cob.limites.push(format!("{}: {erro}", pedidos[*i].0.nome));
         }
         for a in &areas {
-            let feita = pedidos
+            let especialistas: Vec<String> = pedidos
                 .iter()
                 .zip(&respostas)
-                .any(|((x, _), r)| x.nome == a.nome && r.is_some());
-            if feita {
+                .filter(|((x, _), r)| x.nome == a.nome && r.is_some())
+                .flat_map(|((_, quem), _)| quem.iter().map(|q| q.id.to_string()))
+                .collect();
+            if !especialistas.is_empty() {
                 cob.examinado.push(Examinado {
                     area: a.nome.clone(),
                     caminhos: a.caminhos.clone(),
+                    especialistas,
                 });
             }
         }
         let mut candidatos = vec![];
-        for c in respostas.into_iter().flatten() {
-            candidatos.extend(c.candidatos);
-            cob.duvidas.extend(c.duvidas);
+        for ((_, quem), resposta) in pedidos.iter().zip(respostas) {
+            let Some(r) = resposta else { continue };
+            candidatos.extend(r.candidatos.into_iter().map(|mut c| {
+                // Só vale quem trabalhou nesse pedido. Com um só, não há dúvida de quem foi.
+                if !quem.iter().any(|q| q.id == c.especialista) {
+                    c.especialista = match quem[..] {
+                        [unico] => unico.id.into(),
+                        _ => String::new(),
+                    };
+                }
+                c
+            }));
+            cob.duvidas.extend(r.duvidas);
         }
 
         // Conferir no código
@@ -328,8 +365,14 @@ impl Equipe<'_> {
             .flat_map(|l| Angulo::TODOS.map(|a| (a, l)))
             .collect();
         let (respostas, falhas) = self.todos(&lotes, |(angulo, lote)| {
+            let assuntos: Vec<&'static Especialista> = {
+                let mut ids: Vec<&str> = lote.iter().map(|a| a.dados.especialista.as_str()).collect();
+                ids.sort();
+                ids.dedup();
+                ids.into_iter().filter_map(por_id).collect()
+            };
             self.pedir::<Votacao>(
-                "cetico",
+                Papel::Cetico(&assuntos),
                 &format!("Contestando: {angulo}"),
                 &self.pedido_de_voto(*angulo, lote)?,
             )
@@ -354,8 +397,30 @@ impl Equipe<'_> {
         Ok(())
     }
 
+    fn indicios(&self, e: &Execucao) -> Indicios {
+        let arquivos = if e.modo == Modo::Diff {
+            e.arquivos.iter().chain(&e.fora_do_git).cloned().collect()
+        } else {
+            self.repo.arquivos(&e.escopo)
+        };
+        let i = Indicios::procurar(self.repo, &arquivos);
+        let nomes: Vec<_> = i
+            .em(&[".".into()])
+            .iter()
+            .filter_map(|x| Some(por_id(x.id)?.nome(self.idioma)))
+            .collect();
+        (self.avisar)(&format!("Especialistas indicados pelo código: {}", nomes.join(", ")));
+        i
+    }
+
     /// As áreas de revisão. Só o repositório inteiro precisa do mapeador.
-    fn dividir(&self, e: &Execucao, pasta: &Path, cob: &mut Cobertura) -> Resultado<(String, Vec<Area>)> {
+    fn dividir(
+        &self,
+        e: &Execucao,
+        pasta: &Path,
+        indicios: &Indicios,
+        cob: &mut Cobertura,
+    ) -> Resultado<(String, Vec<Area>)> {
         if e.modo == Modo::Diff {
             let arquivos: Vec<String> = e.arquivos.iter().chain(&e.fora_do_git).cloned().collect();
             let maximo = arquivos.len().div_ceil(e.nivel.areas()).max(ARQUIVOS_POR_CACADOR);
@@ -379,13 +444,14 @@ impl Equipe<'_> {
             return Ok((String::new(), vec![tudo]));
         }
         let mensagem = format!(
-            "Escopo: `{}` (relativo a `{}`).\nMáximo de áreas: {}.\n{}",
+            "Escopo: `{}` (relativo a `{}`).\nMáximo de áreas: {}.\n\nEspecialistas disponíveis:\n\n{}\n{}",
             e.escopo,
             self.repo.raiz.display(),
             e.nivel.areas(),
+            catalogo(indicios, &[".".into()]),
             self.contexto()
         );
-        match self.pedir::<Mapa>("mapeador", "Mapeando o repositório", &mensagem) {
+        match self.pedir::<Mapa>(Papel::Mapeador, "Mapeando o repositório", &mensagem) {
             Ok(mut m) if !m.areas.is_empty() => {
                 if m.areas.len() > e.nivel.areas() {
                     let sobra: Vec<String> = m.areas.drain(e.nivel.areas()..).map(|a| a.nome).collect();
@@ -419,7 +485,7 @@ impl Equipe<'_> {
         s
     }
 
-    fn pedido_de_caca(&self, e: &Execucao, pasta: &Path, resumo: &str, area: &Area, n: usize) -> String {
+    fn pedido_de_caca(&self, e: &Execucao, pasta: &Path, resumo: &str, area: &Area) -> String {
         let mut s = format!("Raiz: `{}`\n", self.repo.raiz.display());
         if !resumo.is_empty() {
             s += &format!("\nResumo do sistema: {resumo}\n");
@@ -437,9 +503,6 @@ impl Equipe<'_> {
                 s += "Arquivos novos podem não estar no diff: leia-os inteiros.\n";
             }
         }
-        if n > 0 {
-            s += "\nOutro caçador já cobre o básico desta área. Priorize lógica de negócio, autorização e concorrência.\n";
-        }
         s + &self.contexto()
     }
 
@@ -452,10 +515,10 @@ impl Equipe<'_> {
     }
 
     /// Um pedido a um agente. Uma falha do motor ou de formato ganha uma segunda chance.
-    fn pedir<T: DeserializeOwned + JsonSchema>(&self, papel: &str, rotulo: &str, mensagem: &str) -> Resultado<T> {
+    fn pedir<T: DeserializeOwned + JsonSchema>(&self, papel: Papel, rotulo: &str, mensagem: &str) -> Resultado<T> {
         let m = &self.tarefa.motor;
-        let mut agente = sk::Agente::novo(papel)
-            .instrucoes(instrucoes(papel, self.idioma))
+        let mut agente = sk::Agente::novo(papel.nome())
+            .instrucoes(papel.instrucoes(self.idioma))
             .motor(m.provedor.to_string())
             .ferramentas(FERRAMENTAS)
             .responde::<T>();
@@ -530,28 +593,69 @@ pub fn em_paralelo<I: Sync, R: Send>(itens: &[I], n: usize, f: impl Fn(&I) -> R 
     prontos.into_iter().map(|(_, r)| r).collect()
 }
 
-/// O prompt do papel, com as referências que na skill ficam em arquivos à parte.
-fn instrucoes(papel: &str, idioma: &str) -> String {
-    let (texto, referencias): (&str, &[&str]) = match papel {
-        "mapeador" => (include_str!("../../skill/agents/security-mapper.agent.md"), &[]),
-        "cacador" => (
-            include_str!("../../skill/agents/security-hunter.agent.md"),
-            &[
-                include_str!("../../skill/security/referencias/formatos.md"),
-                include_str!("../../skill/security/referencias/pistas-por-stack.md"),
-            ],
-        ),
-        _ => (
-            include_str!("../../skill/agents/security-skeptic.agent.md"),
-            &[include_str!("../../skill/security/referencias/formatos.md")],
-        ),
-    };
-    let mut s = sem_cabecalho(texto).to_string();
-    for r in referencias {
-        s += "\n\n---\n\n";
-        s += r;
+/// Os especialistas com indício, um por linha, como o mapeador e a skill os recebem.
+pub fn catalogo(indicios: &Indicios, caminhos: &[String]) -> String {
+    indicios
+        .em(caminhos)
+        .iter()
+        .filter_map(|i| {
+            let e = por_id(i.id)?;
+            Some(format!(
+                "- `{}`: {} ({} arquivo(s), ex.: {})\n",
+                e.id, e.cobre, i.arquivos, i.exemplo
+            ))
+        })
+        .collect()
+}
+
+/// Quem o modelo é nesta execução, e o que ele leva consigo.
+#[derive(Clone, Copy)]
+enum Papel<'a> {
+    Mapeador,
+    Cacador(&'a [&'static Especialista]),
+    /// Com os assuntos dos achados que vai contestar.
+    Cetico(&'a [&'static Especialista]),
+}
+
+impl Papel<'_> {
+    fn nome(self) -> &'static str {
+        match self {
+            Papel::Mapeador => "mapeador",
+            Papel::Cacador(_) => "cacador",
+            Papel::Cetico(_) => "cetico",
+        }
     }
-    s + "\n\n" + &idioma::instrucao(idioma)
+
+    /// O prompt do papel, com o que na skill fica em arquivos à parte.
+    fn instrucoes(self, idioma: &str) -> String {
+        const FORMATOS: &str = include_str!("../../skill/security/referencias/formatos.md");
+        let mut partes: Vec<String> = vec![];
+        match self {
+            Papel::Mapeador => {
+                partes.push(sem_cabecalho(include_str!("../../skill/agents/security-mapper.agent.md")).into())
+            }
+            Papel::Cacador(quem) => {
+                partes.push(sem_cabecalho(include_str!("../../skill/agents/security-hunter.agent.md")).into());
+                partes.push(FORMATOS.into());
+                for q in quem {
+                    partes.push(format!("Roteiro do especialista `{}`\n\n{}", q.id, q.roteiro));
+                }
+            }
+            Papel::Cetico(assuntos) => {
+                partes.push(sem_cabecalho(include_str!("../../skill/agents/security-skeptic.agent.md")).into());
+                partes.push(FORMATOS.into());
+                for q in assuntos {
+                    partes.push(format!(
+                        "Do roteiro do especialista `{}`\n\n{}",
+                        q.id,
+                        q.parece_e_nao_e()
+                    ));
+                }
+            }
+        }
+        partes.push(idioma::instrucao(idioma));
+        partes.join("\n\n---\n\n")
+    }
 }
 
 fn sem_cabecalho(texto: &str) -> &str {

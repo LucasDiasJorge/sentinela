@@ -23,6 +23,7 @@ Confirme no código. Documentação ajuda a achar o caminho, mas não prova que 
 - Uma área é um conjunto de arquivos que o mesmo tipo de atacante alcança pelo mesmo tipo de entrada.
 - Respeite o número máximo de áreas do pedido. Se faltar espaço, junte áreas de baixo risco.
 - Nenhum arquivo em duas áreas. O que ficar de fora vai em `fora`, com um motivo concreto (dependência instalada, código gerado, documentação). "Baixa prioridade" não é motivo.
+- Em `especialistas`, escolha até 3 ids da lista recebida, do mais para o menos importante **nesta** área. A lista diz onde cada assunto apareceu no código, por palavra: abra o exemplo e confirme se é mesmo o assunto da área. Não invente id.
 - Em `por_onde_comecar`, aponte de 3 a 8 locais `arquivo:linha` que merecem leitura primeiro.
 
 ## Resposta
@@ -36,6 +37,7 @@ Só este JSON, sem texto em volta:
     {
       "nome": "API de contas",
       "caminhos": ["src/Contas"],
+      "especialistas": ["autorizacao", "injecao"],
       "atacante": "usuário autenticado de outro cliente",
       "por_onde_comecar": ["src/Contas/ContasController.cs:42"],
       "perguntas": ["o id da conta é conferido contra o cliente logado?"]

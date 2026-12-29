@@ -7,10 +7,11 @@ use clap::{Args, Parser, Subcommand};
 use sentinela_nucleo::agenda::{pasta_dos_dados, Config, Motor, Provedor, Tarefa};
 use sentinela_nucleo::comparacao::{aceitar, Item, Produto};
 use sentinela_nucleo::dependencias::{consultar, Osv};
+use sentinela_nucleo::especialistas::Indicios;
 use sentinela_nucleo::execucao::{abrir, iniciar, Modo, Nivel};
 use sentinela_nucleo::julgamento::Severidade;
 use sentinela_nucleo::repo::{com_barra, gravar_json, Repo};
-use sentinela_nucleo::varredura::{fechar_na_pasta, kernel_padrao, varrer, Saida};
+use sentinela_nucleo::varredura::{catalogo, fechar_na_pasta, kernel_padrao, varrer, Saida};
 use sentinela_nucleo::{achados, idioma, instalacao, patch, sarif, segredos, Controle, Erro, Resultado};
 
 /// Saiu com problemas acima do limite pedido, e não por erro.
@@ -59,6 +60,11 @@ enum Comando {
     Deps {
         #[arg(default_value = ".")]
         path: PathBuf,
+    },
+    /// List the specialists that have work in this code, and where
+    Specialists {
+        #[arg(default_value = ".")]
+        paths: Vec<PathBuf>,
     },
     /// Accept a risk until a date
     Accept {
@@ -137,6 +143,9 @@ struct Varredura {
     /// What to prioritize, in plain words
     #[arg(long, default_value = "")]
     focus: String,
+    /// Specialist to use in every area, instead of the ones the code suggests (repeatable)
+    #[arg(long = "specialist", value_name = "ID")]
+    specialists: Vec<String>,
     /// Skip the AI agents: only secrets and dependencies
     #[arg(long)]
     no_ai: bool,
@@ -225,6 +234,25 @@ fn rodar(comando: Comando) -> Resultado<ExitCode> {
             }
             c.avisos.iter().for_each(|a| eprintln!("aviso: {a}"));
             println!("{} pacote(s), {} aviso(s)", c.pacotes, c.vulneraveis.len());
+        }
+        Comando::Specialists { paths } => {
+            // Um diff cita também arquivos que ele apagou.
+            let existem: Vec<_> = paths.iter().filter(|p| p.exists()).collect();
+            let repo = Repo::achar(existem.first().map_or(aqui, |p| p.as_path()))?;
+            let mut arquivos = vec![];
+            for p in existem {
+                arquivos.extend(repo.arquivos(&repo.escopo(p)?));
+            }
+            let indicios = Indicios::procurar(&repo, &arquivos);
+            let lista = catalogo(&indicios, &[".".into()]);
+            print!(
+                "{}",
+                if lista.is_empty() {
+                    "nenhum indício: use autorizacao e injecao\n"
+                } else {
+                    &lista
+                }
+            );
         }
         Comando::Accept { run, id, reason, days } => {
             let (repo, pasta, _) = abrir(&run)?;
@@ -389,6 +417,7 @@ fn scan(v: Varredura) -> Resultado<ExitCode> {
         base: v.diff.unwrap_or_default(),
         nivel: v.level,
         foco: v.focus,
+        especialistas: v.specialists,
         ia: !v.no_ai,
         segredos: !v.no_secrets,
         dependencias: !v.no_deps,

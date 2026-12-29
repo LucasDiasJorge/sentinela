@@ -19,7 +19,7 @@ pub fn instrucao(idioma: &str) -> String {
     format!("Escreva todos os textos livres no idioma \"{idioma}\" (código BCP 47). Não traduza nomes de campos, valores fixos, caminhos nem código.")
 }
 
-fn coluna(idioma: &str) -> usize {
+pub(crate) fn coluna(idioma: &str) -> usize {
     match idioma
         .split(['-', '_'])
         .next()

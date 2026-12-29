@@ -67,6 +67,9 @@ pub struct Tarefa {
     /// O que priorizar, em texto livre.
     #[serde(default)]
     pub foco: String,
+    /// Ids dos especialistas. Vazio = escolhidos pelo que existe no código.
+    #[serde(default)]
+    pub especialistas: Vec<String>,
     #[serde(default = "sim")]
     pub ia: bool,
     #[serde(default = "sim")]
@@ -97,6 +100,7 @@ impl Tarefa {
             base: String::new(),
             nivel: Nivel::Normal,
             foco: String::new(),
+            especialistas: vec![],
             ia: true,
             segredos: true,
             dependencias: true,
@@ -117,6 +121,13 @@ impl Tarefa {
             return Err(regra!(
                 "limites inválidos: de 1 a 720 minutos e custo maior ou igual a zero"
             ));
+        }
+        if let Some(e) = self
+            .especialistas
+            .iter()
+            .find(|e| crate::especialistas::por_id(e).is_none())
+        {
+            return Err(regra!("não existe o especialista \"{e}\""));
         }
         // Vão para a linha de comando do provedor: nada que pareça outra opção.
         for (campo, valor) in [("modelo", &self.motor.modelo), ("esforço", &self.motor.esforco)] {

@@ -38,12 +38,9 @@ impl Nivel {
         }
     }
 
-    pub fn cacadores(self) -> usize {
-        if self == Nivel::Deep {
-            2
-        } else {
-            1
-        }
+    /// No profundo, cada especialista examina a área sozinho, com a atenção toda no assunto.
+    pub fn um_por_especialista(self) -> bool {
+        self == Nivel::Deep
     }
 }
 

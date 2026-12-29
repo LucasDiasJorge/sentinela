@@ -12,6 +12,7 @@ pub mod atualizacao;
 pub mod comparacao;
 pub mod dependencias;
 pub mod erro;
+pub mod especialistas;
 pub mod execucao;
 pub mod idioma;
 pub mod instalacao;

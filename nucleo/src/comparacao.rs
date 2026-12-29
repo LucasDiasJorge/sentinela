@@ -61,6 +61,9 @@ pub struct Examinado {
     pub area: String,
     #[serde(default)]
     pub caminhos: Vec<String>,
+    /// Os ids dos especialistas que trabalharam nela.
+    #[serde(default)]
+    pub especialistas: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

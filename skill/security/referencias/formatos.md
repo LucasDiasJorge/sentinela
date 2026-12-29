@@ -39,7 +39,7 @@ Vale a mediana dos votos que confirmaram; em empate, a menor.
 
 ## `candidatos.json`
 
-Lista de objetos com `titulo`, `arquivo`, `linha`, `simbolo`, `trecho`, `cwe`, `caminho`, `cenario`, `recomendacao`, `acesso`, `impacto`. `arquivo` é relativo à raiz do repositório. Em segredos, `trecho` leva `***` no lugar do valor.
+Lista de objetos com `titulo`, `arquivo`, `linha`, `simbolo`, `trecho`, `cwe`, `especialista`, `caminho`, `cenario`, `recomendacao`, `acesso`, `impacto`. `arquivo` é relativo à raiz do repositório. `especialista` é o id do roteiro que levou à falha, ou vazio. Em segredos, `trecho` leva `***` no lugar do valor.
 
 ## `votos.json`
 
@@ -49,7 +49,7 @@ Lista de objetos com `achado`, `angulo` (`alcance`, `defesa`, `consequencia`), `
 
 ```json
 {
-  "examinado": [{ "area": "API de contas", "caminhos": ["src/Contas"] }],
+  "examinado": [{ "area": "API de contas", "caminhos": ["src/Contas"], "especialistas": ["autorizacao", "injecao"] }],
   "fora": [{ "caminho": "docs", "motivo": "documentação" }],
   "limites": ["o caçador da área Relatórios falhou duas vezes"],
   "duvidas": ["src/Fila.cs:10: não dá para saber quem publica"]

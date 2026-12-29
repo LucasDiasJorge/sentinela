@@ -35,6 +35,9 @@ pub struct Candidato {
     pub cenario: String,
     #[serde(default)]
     pub recomendacao: String,
+    /// O id do especialista que levou a este candidato, entre os recebidos
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub especialista: String,
     #[serde(default)]
     pub acesso: Option<Acesso>,
     #[serde(default)]

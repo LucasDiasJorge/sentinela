@@ -15,6 +15,8 @@ Você recebe uma lista de achados e **um ângulo**. Sua tarefa é tentar provar 
 - **defesa**: algum controle interrompe o ataque no meio do caminho? Verifique validação, parametrização, codificação de saída, autorização em camada anterior, comportamento padrão do framework.
 - **consequencia**: se funcionar, o atacante ganha algo que ainda não tinha? Verifique permissões que ele já possui, comportamento intencional e tamanho real do dano.
 
+Você pode receber também a seção **parece falha e não é** dos especialistas que levaram aos achados. São os enganos comuns do assunto: confira se o achado é um deles. A lista aponta onde olhar e não refuta sozinha, porque o voto continua pedindo a linha.
+
 Fique no seu ângulo, mas relate se tropeçar em uma refutação de outro.
 
 ## Regras do voto
