@@ -17,6 +17,7 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 | V9 | Relatório com pesquisa e filtros |
 | V10 | O app e a skill com a mesma estrutura de especialistas |
 | V11 | Vários projetos por agendamento |
+| V12 | Token do GitHub como opção ao `gh` |
 
 ## Decididas pela IA, para você revisar
 
@@ -67,7 +68,7 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 - **Situação:** em vigor.
 
 ### A11. Atualização pelo instalador da release, com hash, em vez do atualizador do Tauri
-- **Por quê:** o do Tauri exige um par de chaves de assinatura e um endereço público. Com o repositório privado, o app usa o `gh` da máquina para baixar, sem ler nem guardar token. É o caminho do Crivo, com a instalação feita sozinha.
+- **Por quê:** o do Tauri exige um par de chaves de assinatura e um endereço público. Com o repositório privado, o app baixa com um token (A18) ou com o `gh` da máquina. É o caminho do Crivo, com a instalação feita sozinha.
 - **O que protege:** a versão só anda para a frente, e o instalador é conferido com o `SHA256SUMS.txt` ao baixar e de novo ao executar.
 - **O que não protege:** quem puder publicar release no seu repositório publica também o hash. Uma assinatura com chave fora do GitHub fecharia isso, e vale a pena se o repositório ficar público ou ganhar outros colaboradores.
 - **Quando instala:** janela fechada, nenhum job na fila e nenhum horário nos próximos 3 minutos. Uma versão que não pegou não é tentada sozinha de novo.
@@ -100,4 +101,18 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 - **Por quê:** a comparação com a execução anterior, os riscos aceitos e o `/security fix` dependem do repositório. Varrer todos como um só perderia isso. Cada projeto tem o próprio job, e os disparados juntos levam o mesmo `lote`.
 - **Relatório reunido:** é montado na hora, a partir do de cada projeto, e fica na pasta de dados do app. Ele leva o caminho dos repositórios, para abrir o código no VS Code: tire-o antes de mandar o arquivo para alguém, ou mande o de cada projeto, que não leva.
 - **Um por vez:** projetos em paralelo multiplicariam as chamadas ao provedor e bateriam no limite de uso.
+- **Situação:** em vigor.
+
+### A17. Certificados validados pelo sistema, e não por uma lista embutida
+- **Por quê:** a lista embutida recusava a rede de empresa que inspeciona HTTPS, com o erro `UnknownIssuer`. A autoridade dela está instalada no Windows, e é nele que o navegador e o `gh` confiam. Vale para a atualização e para a consulta ao OSV.
+- **Não foi feito:** uma opção de ignorar certificado. Ela deixaria qualquer um na rede trocar o instalador.
+- **Limite:** quem controla a autoridade instalada na máquina pode ler e alterar esse tráfego, inclusive o hash que confere o instalador. É a mesma confiança que você já dá à rede ao usar o navegador nela.
+- **Como se prova:** o CI cria uma autoridade, confere que o app a recusa, instala-a no Windows e confere que passa a aceitar.
+- **Situação:** em vigor.
+
+### A18. O token fica no cofre do sistema e só vai para a API do GitHub
+- **Por quê:** no `config.json`, ele estaria em texto puro. No Gerenciador de Credenciais do Windows, fica cifrado com a sua conta. A tela só sabe se há um token, e não qual.
+- **Ordem:** token, sem login e `gh`. Se um falhar, o seguinte é tentado.
+- **Cuidados:** ele é conferido no GitHub antes de ser guardado. O endereço para onde vai é montado pelo programa, e não lido da resposta, e um redirecionamento não o leva junto.
+- **O que pedir ao GitHub:** só leitura, só deste repositório e com validade. O link dos Ajustes já abre assim.
 - **Situação:** em vigor.

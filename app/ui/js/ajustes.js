@@ -8,6 +8,38 @@ const TEMAS = {
   aurora: ["#f4f6fb", "#eceff8", "#ffffff", "#6a4fd8"],
 };
 
+/** O que foi colado e ainda não foi guardado: a tela se redesenha sozinha enquanto isso. */
+let tokenColado = "";
+let conferindoToken = false;
+/** Só leitura, só o conteúdo e por um ano: https://docs.github.com/authentication */
+const CRIAR_TOKEN = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({
+  name: "Sentinela", description: "Baixar as novas versões da Sentinela", target_name: "LucasDiasJorge", expires_in: "365", contents: "read",
+})}`;
+
+function campoDoToken() {
+  if (estado.com_token) {
+    return h("div", { class: "campo" }, h("span", {}, t("token")), h("p", {}, t("token_ha")),
+      h("div", { class: "botoes" }, botao(t("token_remover"), () => pedir("remover_token"))));
+  }
+  const guardar = async () => {
+    conferindoToken = true;
+    desenharConteudo();
+    const deu = await pedir("guardar_token", { token: tokenColado });
+    conferindoToken = false;
+    if (deu) { tokenColado = ""; avisar(t("token_guardado")); }
+    if (lugar.tela === "ajustes") desenharConteudo();
+  };
+  return h("div", { class: "campo" }, h("span", {}, t("token")),
+    h("span", { class: "junto" },
+      h("input", {
+        type: "password", autocomplete: "off", spellcheck: "false", placeholder: t("token_ex"), "aria-label": t("token"), value: tokenColado, disabled: conferindoToken,
+        oninput: (e) => { tokenColado = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter" && tokenColado.trim()) guardar(); },
+      }),
+      botao(t(conferindoToken ? "token_conferindo" : "token_guardar"), () => tokenColado.trim() && guardar(), "secundario", { disabled: conferindoToken })),
+    h("span", { class: "pequeno-texto" }, t("token_nota")),
+    h("span", { class: "pequeno-texto" }, h("button", { type: "button", class: "link", onclick: () => pedir("abrir_link", { url: CRIAR_TOKEN }) }, t("token_criar")), `. ${t("token_como")}`));
+}
+
 function telaDeAjustes() {
   const c = estado.config;
   const mudar = (novo) => pedir("ajustar", { idioma: c.idioma, avisar: c.avisar, ...novo });
@@ -28,7 +60,8 @@ function telaDeAjustes() {
         h("span", { class: "pequeno-texto" }, t("atualizar_sozinho_nota"))),
       h("div", { class: "botoes" }, estado.atualizacao.tipo === "pronta"
         ? botao(t("reiniciar"), instalarVersao, "primario")
-        : botao(t("conferir_agora"), () => pedir("conferir_atualizacao"), "secundario", { disabled: ["conferindo", "baixando"].includes(estado.atualizacao.tipo) }))),
+        : botao(t("conferir_agora"), () => pedir("conferir_atualizacao"), "secundario", { disabled: ["conferindo", "baixando"].includes(estado.atualizacao.tipo) })),
+      campoDoToken()),
     cartao(t("copilot"), h("p", { class: "suave-texto" }, t(frase)), h("div", { class: "botoes" },
       estado.comandos !== "sim" && botao(t(estado.comandos === "nao" ? "instalar" : "atualizar"), () => pedir("comandos_no_copilot", { instalar: true }), "primario"),
       estado.comandos !== "nao" && botao(t("desinstalar"), () => pedir("comandos_no_copilot", { instalar: false })))),

@@ -1,8 +1,7 @@
 //! Versão nova: achar, baixar e conferir. Quem instala é o app.
 //!
-//! O repositório pode ser privado. Primeiro a consulta é anônima; se o GitHub disser que
-//! não existe, vai pelo `gh` da máquina, com o login que já está lá. Nenhum token é lido
-//! nem guardado aqui.
+//! O repositório pode ser privado. A ordem é: o token que o usuário guardou nos Ajustes,
+//! sem login, e o `gh` da máquina. Basta um deles funcionar.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -12,6 +11,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::erro::{regra, Resultado};
+use crate::rede;
 use crate::repo::{comando, encurtar, no_path, sha256};
 
 const REPOSITORIO: &str = "LucasDiasJorge/sentinela";
@@ -56,84 +56,134 @@ pub trait Origem {
 
 pub struct GitHub {
     agente: ureq::Agent,
+    api: String,
+    token: Option<String>,
+    com_gh: bool,
 }
 
+const JSON: &str = "application/vnd.github+json";
+const BINARIO: &str = "application/octet-stream";
+
 impl GitHub {
-    pub fn novo() -> Self {
-        let agente = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(15))
-            .timeout(Duration::from_secs(300))
-            .user_agent(concat!("sentinela/", env!("CARGO_PKG_VERSION")))
-            .try_proxy_from_env(true)
-            .build();
-        Self { agente }
+    pub fn novo(token: Option<String>) -> Self {
+        Self {
+            agente: rede::agente(Duration::from_secs(300)),
+            api: "https://api.github.com".into(),
+            token,
+            com_gh: true,
+        }
     }
 
-    /// `None` = não existe para quem não fez login, que é o que se vê de um repositório privado.
-    fn anonimo(&self, url: &str) -> Resultado<Option<Vec<u8>>> {
-        match self.agente.get(url).call() {
+    /// O token sozinho dá conta? Usado antes de guardá-lo.
+    pub fn conferir_token(token: &str) -> Resultado<()> {
+        let g = Self {
+            com_gh: false,
+            ..Self::novo(Some(token.into()))
+        };
+        g.ultima().map(drop)
+    }
+
+    /// Só um endereço da API leva o token. Ao baixar, ela redireciona para outro servidor, e o
+    /// `ureq` não repassa a autorização.
+    fn pedir(&self, url: &str, aceita: &str) -> Resultado<Vec<u8>> {
+        let mut p = self.agente.get(url).set("Accept", aceita);
+        if let Some(t) = &self.token {
+            p = p.set("Authorization", &format!("Bearer {t}"));
+        }
+        match p.call() {
             Ok(r) => {
                 let mut dado = vec![];
                 r.into_reader().take(TAMANHO_MAXIMO + 1).read_to_end(&mut dado)?;
-                Ok(Some(dado))
+                Ok(dado)
             }
-            Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(regra!("não consegui falar com o GitHub: {e}")),
+            Err(ureq::Error::Status(401, _)) => Err(regra!(
+                "o GitHub não aceitou o token: ele pode ter expirado ou sido revogado"
+            )),
+            // Um repositório privado "não existe" para quem não pode vê-lo.
+            Err(ureq::Error::Status(403 | 404, _)) if self.token.is_some() => Err(regra!(
+                "o token não enxerga as versões: ele precisa de acesso ao repositório {REPOSITORIO}, com Contents em Read-only"
+            )),
+            Err(ureq::Error::Status(404, _)) => Err(regra!(
+                "o repositório é privado: guarde um token do GitHub nos Ajustes, ou instale o GitHub CLI e rode gh auth login"
+            )),
+            Err(e) => Err(rede::explicar("o GitHub", &e)),
         }
     }
-}
 
-impl Default for GitHub {
-    fn default() -> Self {
-        Self::novo()
+    /// Pela API e, se não der, pelo `gh`, quando ele existe. O erro que conta é o primeiro.
+    fn ou_gh(&self, direto: Resultado<Vec<u8>>, args: &[&str]) -> Resultado<Vec<u8>> {
+        let e = match direto {
+            Ok(d) => return Ok(d),
+            Err(e) => e,
+        };
+        let Some(gh) = no_path("gh").filter(|_| self.com_gh) else {
+            return Err(e);
+        };
+        pelo_gh(&gh, args).map_err(|do_gh| regra!("{e}. O gh também não conseguiu: {do_gh}"))
+    }
+
+    fn versao(&self, caminho: &str) -> Resultado<Value> {
+        let caminho = format!("repos/{REPOSITORIO}/releases/{caminho}");
+        let direto = self.pedir(&format!("{}/{caminho}", self.api), JSON);
+        Ok(serde_json::from_slice(&self.ou_gh(direto, &["api", &caminho])?)?)
     }
 }
 
-fn pelo_gh(args: &[&str]) -> Resultado<Vec<u8>> {
-    let exe = no_path("gh").ok_or_else(|| {
-        regra!("o repositório é privado: instale o GitHub CLI (winget install GitHub.cli) e rode gh auth login")
-    })?;
+fn pelo_gh(exe: &Path, args: &[&str]) -> Resultado<Vec<u8>> {
     let saida = comando(exe)
         .args(args)
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(Stdio::null())
         .output()?;
-    if !saida.status.success() {
+    if saida.status.success() {
+        Ok(saida.stdout)
+    } else {
         let motivo = String::from_utf8_lossy(&saida.stderr);
-        return Err(regra!(
-            "o gh não conseguiu ler as versões: {}",
-            encurtar(motivo.trim(), 200)
-        ));
+        Err(regra!("{}", encurtar(motivo.trim(), 200)))
     }
-    Ok(saida.stdout)
 }
 
 impl Origem for GitHub {
     fn ultima(&self) -> Resultado<Value> {
-        let caminho = format!("repos/{REPOSITORIO}/releases/latest");
-        let dado = match self.anonimo(&format!("https://api.github.com/{caminho}"))? {
-            Some(d) => d,
-            None => pelo_gh(&["api", &caminho])?,
-        };
-        Ok(serde_json::from_slice(&dado)?)
+        self.versao("latest")
     }
 
     fn arquivo(&self, versao: Versao, nome: &str) -> Resultado<Vec<u8>> {
-        let url = format!("https://github.com/{REPOSITORIO}/releases/download/v{versao}/{nome}");
-        match self.anonimo(&url)? {
-            Some(d) => Ok(d),
-            None => pelo_gh(&[
+        let etiqueta = format!("v{versao}");
+        let release = self.versao(&format!("tags/{etiqueta}"))?;
+        let id = release["assets"]
+            .as_array()
+            .and_then(|a| a.iter().find(|x| x["name"] == nome)?["id"].as_u64())
+            .ok_or_else(|| regra!("a versão {versao} não tem o arquivo {nome}"))?;
+        // Pelo número: o endereço que vem na resposta não decide para onde o token vai.
+        let url = format!("{}/repos/{REPOSITORIO}/releases/assets/{id}", self.api);
+        self.ou_gh(
+            self.pedir(&url, BINARIO),
+            &[
                 "release",
                 "download",
-                &format!("v{versao}"),
+                &etiqueta,
                 "--repo",
                 REPOSITORIO,
                 "--pattern",
                 nome,
                 "--output",
                 "-",
-            ]),
-        }
+            ],
+        )
+    }
+}
+
+/// Um token do GitHub colado pelo usuário, sem espaços em volta. Só o formato.
+pub fn ler_token(texto: &str) -> Resultado<String> {
+    let t = texto.trim();
+    let valido = (20..=255).contains(&t.len()) && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if valido {
+        Ok(t.into())
+    } else {
+        Err(regra!(
+            "isso não parece um token do GitHub: ele começa com github_pat_ ou ghp_"
+        ))
     }
 }
 
@@ -229,6 +279,90 @@ mod testes {
         Falsa {
             etiqueta,
             entregue: b"bom",
+        }
+    }
+
+    /// Um GitHub de mentira: responde em ordem e guarda o que recebeu.
+    fn servidor(respostas: Vec<String>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endereco = format!("http://{}", ouvinte.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            respostas
+                .into_iter()
+                .map(|r| {
+                    let (mut c, _) = ouvinte.accept().unwrap();
+                    let pedido: Vec<String> = BufReader::new(c.try_clone().unwrap())
+                        .lines()
+                        .map_while(Result::ok)
+                        .take_while(|l| !l.is_empty())
+                        .collect();
+                    c.write_all(r.as_bytes()).unwrap();
+                    pedido.join("\n")
+                })
+                .collect()
+        });
+        (endereco, t)
+    }
+    fn resposta(estado: &str, extra: &str, corpo: &str) -> String {
+        format!(
+            "HTTP/1.1 {estado}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{corpo}",
+            corpo.len()
+        )
+    }
+    fn github(api: String, token: Option<&str>) -> GitHub {
+        GitHub {
+            agente: rede::direto(Duration::from_secs(10)).build(),
+            api,
+            com_gh: false,
+            ..GitHub::novo(token.map(String::from))
+        }
+    }
+
+    #[test]
+    fn o_token_vai_para_a_api_e_nao_segue_o_redirecionamento() {
+        let (outro, t2) = servidor(vec![resposta("200 OK", "", "conteudo")]);
+        let release = r#"{"assets":[{"name":"a.txt","id":7,"url":"http://127.0.0.1:1/ladrao"}]}"#;
+        let (api, t1) = servidor(vec![
+            resposta("200 OK", "", release),
+            resposta("302 Found", &format!("Location: {outro}/baixar\r\n"), ""),
+        ]);
+        let dado = github(api, Some("segredo")).arquivo(Versao(1, 2, 3), "a.txt").unwrap();
+        assert_eq!(dado, b"conteudo");
+        let na_api = t1.join().unwrap();
+        assert!(na_api[0].contains("/releases/tags/v1.2.3") && na_api[1].contains("/releases/assets/7"));
+        assert!(na_api.iter().all(|p| p.contains("Bearer segredo")));
+        assert!(
+            !t2.join().unwrap()[0].contains("segredo"),
+            "o outro servidor não é a API"
+        );
+    }
+
+    #[test]
+    fn cada_recusa_diz_o_que_fazer() {
+        for (estado, token, esperado) in [
+            ("401 Unauthorized", Some("x"), "expirado"),
+            ("404 Not Found", Some("x"), "Read-only"),
+            ("404 Not Found", None, "guarde um token"),
+        ] {
+            let (api, t) = servidor(vec![resposta(estado, "", "{}")]);
+            let e = github(api, token).ultima().unwrap_err().to_string();
+            assert!(e.contains(esperado) && !e.contains("Bearer"), "{e}");
+            t.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn so_aceita_o_que_parece_um_token() {
+        let bom = format!("github_pat_{}", "A1b2".repeat(10));
+        assert_eq!(ler_token(&format!("  {bom}\n")).unwrap(), bom);
+        for ruim in [
+            "",
+            "curto",
+            "tem espaço no meio do token todo",
+            "github_pat_x\r\nX-Outro: 1aaaaaaaa",
+        ] {
+            assert!(ler_token(ruim).is_err(), "{ruim}");
         }
     }
 

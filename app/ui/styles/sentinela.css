@@ -249,6 +249,17 @@ fieldset:disabled {
   flex-wrap: wrap;
 }
 
+.pequeno-texto .link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
 .projetos {
   display: flex;
   flex-direction: column;

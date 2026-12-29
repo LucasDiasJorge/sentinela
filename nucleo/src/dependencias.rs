@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::erro::{regra, Resultado};
 use crate::julgamento::Severidade;
+use crate::rede;
 use crate::repo::{compacto, encurtar, sha256, Repo};
 
 /// O OSV aceita até mil pacotes por consulta.
@@ -67,12 +68,9 @@ pub struct Osv {
 
 impl Osv {
     pub fn novo() -> Self {
-        let agente = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(30))
-            .user_agent(concat!("sentinela/", env!("CARGO_PKG_VERSION")))
-            .try_proxy_from_env(true)
-            .build();
-        Self { agente }
+        Self {
+            agente: rede::agente(Duration::from_secs(30)),
+        }
     }
 }
 
@@ -89,7 +87,7 @@ impl Fonte for Osv {
             Some(c) => self.agente.post(&url).send_json(c),
             None => self.agente.get(&url).call(),
         };
-        let resposta = resposta.map_err(|e| regra!("não consegui consultar o OSV: {e}"))?;
+        let resposta = resposta.map_err(|e| rede::explicar("o OSV", &e))?;
         Ok(resposta.into_json()?)
     }
 }

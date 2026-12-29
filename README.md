@@ -22,7 +22,14 @@ gh release download -R LucasDiasJorge/sentinela -p "*setup.exe" -D $env:TEMP --c
 & (Get-Item "$env:TEMP\Sentinela_*setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1)
 ```
 
-**Atualizações:** o app confere ao abrir e a cada 4 horas, baixa a versão nova, valida o hash e se instala quando a janela está fechada e nada está rodando. Enquanto o repositório for privado, ele baixa com o login do [GitHub CLI](https://cli.github.com): rode `gh auth login` uma vez. Para decidir você mesmo quando instalar, desligue em **Ajustes › Atualizações**.
+**Atualizações:** o app confere ao abrir e a cada 4 horas, baixa a versão nova, valida o hash e se instala quando a janela está fechada e nada está rodando. Para decidir você mesmo quando instalar, desligue em **Ajustes › Atualizações**.
+
+Enquanto o repositório for privado, ele precisa de um acesso ao GitHub, e basta um destes:
+
+- **Token:** em **Ajustes › Atualizações**, clique em **Criar um no GitHub**. A página abre preenchida; escolha só o repositório `sentinela`, com leitura. Cole o token e ele fica no cofre de credenciais do Windows.
+- **GitHub CLI:** se o [`gh`](https://cli.github.com) estiver instalado e com login feito, nada a fazer.
+
+Quem valida os certificados é o Windows. Em rede de empresa que inspeciona HTTPS, o app funciona se o navegador funcionar.
 
 Para a varredura **agendada**, você também precisa do CLI do provedor, instalado e com login feito: `npm install -g @anthropic-ai/claude-code` ou `npm install -g @github/copilot`. O `/security` no chat não precisa deles.
 

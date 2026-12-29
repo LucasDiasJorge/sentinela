@@ -38,5 +38,24 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # Rede de empresa: o HTTPS chega assinado por uma autoridade que só o sistema conhece.
+      - name: Confia na autoridade instalada no Windows, e só depois de instalada
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pasta = "$env:RUNNER_TEMP\tls"
+          New-Item -ItemType Directory $pasta | Out-Null
+          bash .github/tls/certificados.sh ($pasta -replace '\\', '/')
+          if ($LASTEXITCODE) { throw 'não criei os certificados' }
+          $servidor = Start-Process python -ArgumentList '.github/tls/servidor.py', $pasta -PassThru
+          Start-Sleep 3
+          $env:SENTINELA_TESTE_TLS = 'recusa'
+          cargo test --locked -p sentinela-nucleo confia_na_autoridade -- --ignored
+          if ($LASTEXITCODE) { throw 'aceitou um certificado desconhecido' }
+          Import-Certificate "$pasta\ca.crt" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          $env:SENTINELA_TESTE_TLS = 'aceita'
+          cargo test --locked -p sentinela-nucleo confia_na_autoridade -- --ignored
+          if ($LASTEXITCODE) { throw 'não usou os certificados do Windows' }
+          Stop-Process $servidor
       - name: O próprio repositório não tem segredos
         run: cargo run --locked -p sentinela-cli -- secrets

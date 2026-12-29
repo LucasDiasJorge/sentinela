@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use sentinela_nucleo::agenda::pasta_dos_dados;
-use sentinela_nucleo::atualizacao::{baixar, procurar, GitHub, Pacote, Versao};
+use sentinela_nucleo::atualizacao::{baixar, ler_token, procurar, GitHub, Pacote, Versao};
 use sentinela_nucleo::repo::comando;
 use sentinela_nucleo::servico::Servico;
 use sentinela_nucleo::{Erro, Resultado};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+
+use crate::cofre;
 
 const A_CADA: Duration = Duration::from_secs(4 * 60 * 60);
 /// Deixa o app abrir em paz antes da primeira consulta.
@@ -41,6 +43,8 @@ pub enum Situacao {
 pub struct Atualizador {
     situacao: Mutex<Situacao>,
     pacote: Mutex<Option<Pacote>>,
+    /// Há um token guardado? A tela só sabe isto, e perguntar ao cofre a cada desenho seria caro.
+    com_token: Mutex<Option<bool>>,
     /// Uma consulta por vez: o botão e o relógio podem coincidir.
     ocupado: Mutex<()>,
 }
@@ -48,6 +52,29 @@ pub struct Atualizador {
 impl Atualizador {
     pub fn situacao(&self) -> Situacao {
         self.situacao.lock().unwrap().clone()
+    }
+
+    pub fn com_token(&self) -> bool {
+        *self
+            .com_token
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| cofre::ler().is_some())
+    }
+
+    /// Confere no GitHub antes de guardar: um token errado só seria notado na próxima versão.
+    pub fn guardar_token(&self, texto: &str) -> Resultado<()> {
+        let token = ler_token(texto)?;
+        GitHub::conferir_token(&token)?;
+        cofre::guardar(&token)?;
+        *self.com_token.lock().unwrap() = Some(true);
+        Ok(())
+    }
+
+    pub fn remover_token(&self) -> Resultado<()> {
+        cofre::remover()?;
+        *self.com_token.lock().unwrap() = Some(false);
+        Ok(())
     }
 }
 
@@ -84,7 +111,7 @@ pub fn conferir(app: &AppHandle) {
     let Ok(_vez) = a.ocupado.try_lock() else { return };
     let ja_baixada = a.pacote.lock().unwrap().as_ref().map(|p| p.versao);
     mudar(app, Situacao::Conferindo);
-    let origem = GitHub::novo();
+    let origem = GitHub::novo(cofre::ler());
     let r = procurar(&origem, Versao::atual()).and_then(|nova| {
         let Some(versao) = nova else {
             return Ok(Situacao::Emdia { em: Local::now() });

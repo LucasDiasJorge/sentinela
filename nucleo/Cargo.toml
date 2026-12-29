@@ -21,6 +21,9 @@ regex = "1"
 ignore = "0.4"
 # Consulta de vulnerabilidades no OSV.
 ureq = { version = "2", features = ["json"] }
+# Quem valida certificado é o sistema: a autoridade da empresa só existe na máquina.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 toml = "0.8"
 # O hash dos scripts do relatório, na política de segurança da página.
 base64 = "0.22"

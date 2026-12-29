@@ -39,6 +39,7 @@ pub struct EstadoDaTela {
     com_o_sistema: bool,
     versao: &'static str,
     atualizacao: Situacao,
+    com_token: bool,
     especialistas: Vec<Especialidade>,
 }
 
@@ -82,6 +83,7 @@ pub fn estado(app: AppHandle, servico: S) -> R<EstadoDaTela> {
         com_o_sistema: app.autolaunch().is_enabled().unwrap_or(false),
         versao: sentinela_nucleo::VERSAO,
         atualizacao: app.state::<Atualizador>().situacao(),
+        com_token: app.state::<Atualizador>().com_token(),
         config,
     })
 }
@@ -247,10 +249,14 @@ pub fn relatorio(servico: S, id: String) -> R<serde_json::Value> {
     Ok(painel.para_a_tela(&servico.idioma()))
 }
 
-/// Só as páginas que explicam um CWE ou um aviso de dependência.
+/// Só as páginas que explicam um CWE ou um aviso de dependência, e a de criar o token.
 #[tauri::command]
 pub fn abrir_link(app: AppHandle, url: &str) -> R<()> {
-    const PERMITIDOS: [&str; 2] = ["https://cwe.mitre.org/", "https://osv.dev/"];
+    const PERMITIDOS: [&str; 3] = [
+        "https://cwe.mitre.org/",
+        "https://osv.dev/",
+        "https://github.com/settings/personal-access-tokens/new?",
+    ];
     if !PERMITIDOS.iter().any(|p| url.starts_with(p)) {
         return Err("endereço fora dos permitidos".into());
     }
@@ -309,6 +315,19 @@ pub fn atualizar_sozinho(servico: S, ligado: bool) -> R<()> {
 #[tauri::command(async)]
 pub fn conferir_atualizacao(app: AppHandle) {
     atualizacao::conferir(&app);
+}
+
+/// O token entra por aqui e não sai: nenhum comando o devolve.
+#[tauri::command(async)]
+pub fn guardar_token(app: AppHandle, token: String) -> R<()> {
+    app.state::<Atualizador>().guardar_token(&token).map_err(texto)?;
+    atualizacao::conferir(&app);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn remover_token(app: AppHandle) -> R<()> {
+    app.state::<Atualizador>().remover_token().map_err(texto)
 }
 
 #[tauri::command(async)]

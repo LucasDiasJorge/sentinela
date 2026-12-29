@@ -21,6 +21,7 @@ pub mod modelos;
 pub mod nomes;
 pub mod painel;
 pub mod patch;
+pub mod rede;
 pub mod relatorio;
 pub mod repo;
 pub mod sarif;

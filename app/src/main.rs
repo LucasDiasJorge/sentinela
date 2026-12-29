@@ -6,6 +6,7 @@
 
 mod atualizacao;
 mod bandeja;
+mod cofre;
 mod comandos;
 
 use std::path::PathBuf;
@@ -74,6 +75,8 @@ fn main() {
             comandos::atualizar_sozinho,
             comandos::conferir_atualizacao,
             comandos::instalar_atualizacao,
+            comandos::guardar_token,
+            comandos::remover_token,
             comandos::mudar_aparencia,
             comandos::modelos,
             comandos::relatorio,
