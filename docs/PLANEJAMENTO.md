@@ -19,6 +19,9 @@ Encontrar vulnerabilidades no código com agentes de IA, de dois jeitos que usam
 | Tela dos jobs | Aba **Jobs**: situação, duração, custo, achados novos, relatório e log |
 | Relatório pesquisável e com filtros | A mesma tela no app e no `relatorio.html` |
 | Vários projetos | Um agendamento com várias pastas, um job por projeto e um relatório que reúne todos |
+| Análise em paralelo e configurável | Projetos e agentes ao mesmo tempo, com ajuste durante a execução |
+| Análise mais rápida | Além do paralelo: rodar só os que faltam e não repetir a IA em código igual |
+| Navegar com as setas | Listas, relatório e lateral |
 | App mais especialista | Dez roteiros por assunto, usados pelo app e pelo `/security` |
 | Provedor, modelo e esforço | `semantic-kernel-rs`, com os motores Claude Code e Copilot |
 
@@ -51,7 +54,7 @@ Uma regra orienta a divisão: **o que dá para calcular não é pedido ao modelo
 
 ## Fluxo de um job agendado
 
-1. O relógio confere a cada 20 segundos se algum agendamento venceu. Um job por vez, os outros esperam.
+1. O relógio confere a cada 20 segundos se algum agendamento venceu. Rodam ao mesmo tempo quantos projetos os ajustes permitirem; os outros esperam.
 2. Regras fixas primeiro, sem gastar token: segredos e dependências.
 3. Com IA: ver quais especialistas têm trabalho no código, mapear as áreas, caçar com os roteiros de cada uma e contestar. Três céticos votam em cada achado, cada um por um ângulo.
 4. O núcleo decide, compara com a execução anterior e grava o relatório.

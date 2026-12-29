@@ -98,7 +98,7 @@ O `relatorio.html` é um arquivo só e funciona sem internet. No app, **Abrir no
 - **Cada item** traz o cenário, o código em volta, o caminho do ataque, por que tem aquela severidade, a recomendação e os votos. Dá para abrir a linha no VS Code e copiar o comando de correção.
 - **Para levar:** CSV do que estiver filtrado, Markdown de um item e impressão ou PDF.
 
-No app, a página do job tem a mesma pesquisa, os mesmos filtros e os mesmos itens:
+No app, a página do job tem a mesma pesquisa, os mesmos filtros e os mesmos itens, e também fica lado a lado com a janela larga:
 
 ![Relatório de um job no app, com dados de exemplo](docs/prints/relatorio.png)
 
@@ -115,7 +115,7 @@ Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, 
 ![Vários projetos em um agendamento, com dados de exemplo](docs/prints/projetos.png)
 
 - Os limites de tempo e de custo valem para cada projeto.
-- Roda um job por vez. Se o computador estava desligado na hora, roda ao ligar, até 12 horas depois.
+- Se o computador estava desligado na hora, roda ao ligar, até 12 horas depois.
 - **Jobs** mostra o que já rodou. Abra um para pesquisar no relatório dele, e ver o custo e o log.
 
 ![Aba Jobs, com dados de exemplo](docs/prints/jobs.png)
@@ -123,6 +123,26 @@ Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, 
 - Os temas são os do [Crivo](https://github.com/LucasDiasJorge/Crivo), no ícone do pé da lateral.
 - O **custo máximo** só funciona com o Claude Code. O Copilot CLI não informa quanto gastou.
 - O clique com o botão direito traz **Rodar agora**, **Pausar agendamentos** e **Sair**.
+
+### Velocidade
+
+![Três projetos sendo analisados ao mesmo tempo, com dados de exemplo](docs/prints/velocidade.png)
+
+- **Em paralelo:** escolha quantos projetos (1 a 10) e quantos agentes (1 a 32) trabalham ao mesmo tempo, em **Ajustes** ou no próprio job. Vale na hora, até para o que já está rodando. Diminuir não interrompe quem já trabalha.
+- **O que limita** é o seu plano no provedor e a memória da máquina, porque cada agente é um processo. Se o provedor pedir calma, o app espera e tenta de novo.
+- **O total de chamadas não muda** com a velocidade. Quem muda é o **nível**, e o formulário mostra quantas chamadas esperar: até 7 por projeto no normal e até 37 no profundo, fora a contestação.
+- **Rodar os que faltam:** depois de parar, de uma falha ou de o app fechar no meio, só os projetos que não terminaram rodam de novo. Eles usam a configuração atual do agendamento.
+- **Código igual não gasta IA de novo:** nos horários, se nem o commit nem as opções mudaram em 30 dias, os achados da IA são reaproveitados. Segredos e dependências são conferidos sempre. **Rodar agora** faz tudo de novo.
+
+### Teclado
+
+| Tecla | O que faz |
+| --- | --- |
+| `↑` `↓` | andam pelas listas, pelos itens do relatório e pela lateral |
+| `→` ou `Enter` | abre |
+| `←` ou `Esc` | fecha o item ou volta |
+| `Home` `End` | primeiro e último |
+| `/` | vai à pesquisa; dela, `↓` desce para os resultados |
 
 Quem conversa com o modelo é o [semantic-kernel-rs](https://github.com/LucasDiasJorge/semantic-kernel-rs).
 
@@ -134,6 +154,8 @@ O `sentinela.exe` fica na pasta do app (`%LOCALAPPDATA%\Sentinela`).
 sentinela scan src --provider claude --model opus --effort high --fail-on high
 sentinela scan ../api ../portal --combined todos.html
 sentinela scan C:\projetos          # a pasta que guarda os repositórios: varre todos
+sentinela scan C:\projetos --jobs 5 --agents 12   # projetos e agentes ao mesmo tempo
+sentinela scan --reuse              # não repete a IA se nem o código nem as opções mudaram
 sentinela scan --diff main --level quick --max-cost 2
 sentinela scan --specialist documentos-fiscais
 sentinela specialists               # quais têm trabalho neste código, e onde

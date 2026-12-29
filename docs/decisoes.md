@@ -18,6 +18,8 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 | V10 | O app e a skill com a mesma estrutura de especialistas |
 | V11 | Vários projetos por agendamento |
 | V12 | Token do GitHub como opção ao `gh` |
+| V13 | Análise em paralelo, com a quantidade configurável |
+| V14 | Navegação pelas setas |
 
 ## Decididas pela IA, para você revisar
 
@@ -88,7 +90,7 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 ### A14. Uma tela de relatório só, no app e no HTML
 - **Por quê:** duas telas divergiriam na primeira mudança. O `relatorio.js` do app vai embutido no `relatorio.html`, com os dados em JSON.
 - **Segurança:** o relatório mostra texto de modelo e de código alheio. Tudo entra como texto, e a política da página só deixa rodar os scripts com o hash certo. Segredos nas linhas em volta de um achado saem como `***`.
-- **O que é só do HTML:** o panorama, a leitura lado a lado, o CSV e os filtros no endereço. Eles pedem uma página larga, e a janela do app já tem a lateral.
+- **O que é só do HTML:** o panorama, o CSV e os filtros no endereço. A leitura lado a lado aparece nos dois, quando há largura.
 - **Custo:** o HTML precisa de JavaScript. Para ler sem ele, há o `relatorio.md`.
 - **Situação:** em vigor.
 
@@ -100,7 +102,7 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 ### A16. Um job por projeto, reunidos por lote
 - **Por quê:** a comparação com a execução anterior, os riscos aceitos e o `/security fix` dependem do repositório. Varrer todos como um só perderia isso. Cada projeto tem o próprio job, e os disparados juntos levam o mesmo `lote`.
 - **Relatório reunido:** é montado na hora, a partir do de cada projeto, e fica na pasta de dados do app. Ele leva o caminho dos repositórios, para abrir o código no VS Code: tire-o antes de mandar o arquivo para alguém, ou mande o de cada projeto, que não leva.
-- **Um por vez:** projetos em paralelo multiplicariam as chamadas ao provedor e bateriam no limite de uso.
+- **Um por vez:** valeu até a 0.7. Desde a 0.8, projetos rodam em paralelo (A19).
 - **Situação:** em vigor.
 
 ### A17. Certificados validados pelo sistema, e não por uma lista embutida
@@ -115,4 +117,19 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 - **Ordem:** token, sem login e `gh`. Se um falhar, o seguinte é tentado.
 - **Cuidados:** ele é conferido no GitHub antes de ser guardado. O endereço para onde vai é montado pelo programa, e não lido da resposta, e um redirecionamento não o leva junto.
 - **O que pedir ao GitHub:** só leitura, só deste repositório e com validade. O link dos Ajustes já abre assim.
+- **Situação:** em vigor.
+
+### A19. Uma fila só de agentes para todos os projetos, com preferência para o mais antigo
+- **Por quê:** se cada projeto tivesse a própria cota, mais projetos multiplicariam os processos na máquina. O limite de agentes vale para tudo o que roda.
+- **Preferência:** a vaga livre vai para o projeto que começou antes. Assim um termina e mostra resultado, em vez de todos andarem devagar juntos.
+- **Prazo:** o relógio de cada projeto só conta enquanto há agente dele trabalhando; esperar vaga não gasta o tempo. Mapear e caçar usam até 75% do prazo, e o resto fica para contestar o que foi achado.
+- **Limite do provedor:** quando ele pede calma, a chamada espera de 20 segundos a 5 minutos e tenta de novo. Cota do mês esgotada não é tentada de novo.
+- **Padrão:** 3 projetos e 6 agentes. É um palpite: falta medir com uso real.
+- **Situação:** em vigor.
+
+### A20. Código igual reaproveita os achados da IA, só nos horários
+- **Quando:** mesmo commit, sem mudança local, as mesmas opções (modelo, esforço, nível, especialistas, foco e versão dos prompts), execução completa e com menos de 30 dias. Qualquer diferença refaz tudo.
+- **Por quê não no Rodar agora:** quem clica quer uma análise nova, e outra passada do modelo pode achar o que a primeira não achou.
+- **O que se perde:** essa segunda chance, nos horários. Dá para desligar em cada agendamento.
+- **O relatório diz** quando os achados vieram de uma execução anterior, e de qual.
 - **Situação:** em vigor.
