@@ -5,7 +5,7 @@ Revisão de segurança do código com agentes de IA, de dois jeitos:
 - **No chat do Copilot**, com `/security`.
 - **Agendada**, por um app em Rust que fica nos ícones ocultos do Windows e avisa quando aparece algo novo.
 
-Cada achado passa por três agentes que tentam derrubá-lo, cada um por um ângulo. O programa confere se a linha citada existe, conta os votos e calcula a severidade. Nada é corrigido, commitado ou enviado sozinho.
+Cada área do código é examinada por [especialistas](#especialistas) no que existe nela. Cada achado passa depois por três agentes que tentam derrubá-lo, cada um por um ângulo. O programa confere se a linha citada existe, conta os votos e calcula a severidade. Nada é corrigido, commitado ou enviado sozinho.
 
 ![Aba Jobs, com dados de exemplo](docs/prints/jobs.png)
 
@@ -45,6 +45,36 @@ Modo **Agent**, com um modelo Claude no seletor.
 
 A resposta vem no idioma em que você escreve. Se a mensagem for só o comando, vale o idioma do sistema ou o escolhido nos ajustes.
 
+## Especialistas
+
+Cada caçador trabalha com até três roteiros: o que perguntar, onde costuma falhar, o que parece falha e não é, e a prova mínima. O app e o `/security` usam os mesmos.
+
+| Id | Assunto |
+| --- | --- |
+| `autorizacao` | quem pode ver e fazer o quê, sessão, separação entre clientes |
+| `injecao` | SQL, comando, desserialização, caminho de arquivo, XML |
+| `web-cliente` | XSS, CSRF, CORS, Tauri e Electron |
+| `dados-e-cripto` | senha, cifra, TLS, dado pessoal em log |
+| `integracoes` | SSRF, webhook, upload, fila |
+| `regra-de-negocio` | etapa pulada, valor vindo do cliente, corrida |
+| `documentos-fiscais` | NF-e, CT-e e NFS-e: assinatura XML, certificado A1, eventos |
+| `infra-e-entrega` | GitHub Actions, Docker, Azure, Terraform |
+| `memoria-e-nativo` | Rust com `unsafe`, C e C++ |
+| `ia-e-agentes` | prompt hostil, ferramenta com poder demais |
+
+O programa vê quais têm trabalho no seu código, e o mapeador distribui por área. No nível `deep`, cada especialista examina a área sozinho. Para escolher você mesmo, marque-os no agendamento, use `--specialist` no terminal ou peça no chat: `/security scan src/Fiscal, só a parte fiscal`.
+
+Os roteiros são arquivos Markdown em [`skill/security/especialistas`](skill/security/especialistas).
+
+## Relatório
+
+![Relatório de um job, com dados de exemplo](docs/prints/relatorio.png)
+
+- **Pesquisa** em tudo: título, arquivo, CWE, CVE, pacote, cenário, código e evidência. Não liga para acento nem maiúscula, e diz onde achou. A tecla `/` leva à busca.
+- **Filtros** por situação, severidade, tipo, especialista, pasta e "só os novos". O número em cada filtro é quanto ele vai mostrar.
+- Cada item abre com o cenário, o código em volta, o caminho do ataque, a recomendação e os votos. Dá para abrir a linha no VS Code, copiar o comando de correção ou copiar em Markdown.
+- É a mesma tela no app e no `relatorio.html`, que é um arquivo só e funciona sem internet. Ao imprimir, sai o que estiver filtrado.
+
 ## Agendado
 
 Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, escolha a pasta, os dias, a hora, o **provedor** (Claude Code ou Copilot), o **modelo** e o **esforço**. A lista de modelos do Copilot vem do CLI instalado; quais funcionam depende do seu plano.
@@ -52,7 +82,7 @@ Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, 
 ![Formulário de agendamento](docs/prints/agendamento.png)
 
 - Roda um job por vez. Se o computador estava desligado na hora, roda ao ligar, até 12 horas depois.
-- **Jobs** mostra o que já rodou. Abra um para ver os problemas, o que é novo, o custo, o log e o relatório.
+- **Jobs** mostra o que já rodou. Abra um para pesquisar no relatório dele, e ver o custo e o log.
 - Os temas são os do [Crivo](https://github.com/LucasDiasJorge/Crivo), no ícone do pé da lateral.
 - O **custo máximo** só funciona com o Claude Code. O Copilot CLI não informa quanto gastou.
 - O clique com o botão direito traz **Rodar agora**, **Pausar agendamentos** e **Sair**.
@@ -66,6 +96,8 @@ O `sentinela.exe` fica na pasta do app (`%LOCALAPPDATA%\Sentinela`).
 ```sh
 sentinela scan src --provider claude --model opus --effort high --fail-on high
 sentinela scan --diff main --level quick --max-cost 2
+sentinela scan --specialist documentos-fiscais
+sentinela specialists               # quais têm trabalho neste código, e onde
 sentinela scan --no-ai              # só segredos e dependências, sem gastar token
 sentinela secrets --history
 sentinela hook install              # o git recusa um commit que acrescente um segredo
@@ -79,7 +111,7 @@ sentinela doctor
 
 | O quê | Onde |
 | --- | --- |
-| Relatórios (`.html`, `.md`, `.sarif`) e patches | `.sentinela/execucoes/` do repositório analisado, ignorado pelo git |
+| Relatórios (`.html`, `.md`, `.sarif`, `.json`) e patches | `.sentinela/execucoes/` do repositório analisado, ignorado pelo git |
 | Riscos aceitos e modelo de ameaças | `.sentinela/` do repositório, para versionar |
 | Agendamentos, histórico e instalador baixado | `%LOCALAPPDATA%\Sentinela` |
 

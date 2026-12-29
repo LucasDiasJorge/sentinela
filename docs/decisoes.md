@@ -14,6 +14,8 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 | V6 | Tela com o visual e a navegação do Crivo |
 | V7 | Modelo escolhido em uma lista, e não digitado |
 | V8 | Atualização automática |
+| V9 | Relatório com pesquisa e filtros |
+| V10 | O app e a skill com a mesma estrutura de especialistas |
 
 ## Decididas pela IA, para você revisar
 
@@ -68,4 +70,21 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 - **O que protege:** a versão só anda para a frente, e o instalador é conferido com o `SHA256SUMS.txt` ao baixar e de novo ao executar.
 - **O que não protege:** quem puder publicar release no seu repositório publica também o hash. Uma assinatura com chave fora do GitHub fecharia isso, e vale a pena se o repositório ficar público ou ganhar outros colaboradores.
 - **Quando instala:** janela fechada, nenhum job na fila e nenhum horário nos próximos 3 minutos. Uma versão que não pegou não é tentada sozinha de novo.
+- **Situação:** em vigor.
+
+### A12. Dez especialistas, escolhidos pelo que existe no código
+- **Por quê:** um caçador que procura de tudo passa por cima do que é próprio de cada assunto. Com um roteiro curto, ele responde a perguntas concretas, e o cético recebe os enganos comuns daquele assunto.
+- **Como escolhe:** expressões regulares dizem quais assuntos aparecem e onde, sem gastar token. O mapeador lê e distribui até três por área. Se ele não escolher, vale a ordem dos indícios.
+- **Alternativa:** um agente por especialista em toda área. É o que o nível `deep` faz, e custa até três vezes mais chamadas de caça.
+- **Situação:** em vigor.
+
+### A13. Roteiros próprios, e não os do plugin Claude Security
+- **Por quê:** a licença do plugin não permite usar nenhuma parte dele com um produto que não seja da Anthropic, e a Sentinela roda no Copilot. Os roteiros foram escritos do zero, a partir de conhecimento público de segurança (CWE, OWASP e o leiaute da NF-e).
+- **Consequência:** nada do plugin pode ser copiado ou adaptado para cá, nem em mudanças futuras.
+- **Situação:** em vigor.
+
+### A14. Uma tela de relatório só, no app e no HTML
+- **Por quê:** duas telas divergiriam na primeira mudança. O `relatorio.js` do app vai embutido no `relatorio.html`, com os dados em JSON.
+- **Segurança:** o relatório mostra texto de modelo e de código alheio. Tudo entra como texto, e a política da página só deixa rodar os scripts com o hash certo. Segredos nas linhas em volta de um achado saem como `***`.
+- **Custo:** o HTML precisa de JavaScript. Para ler sem ele, há o `relatorio.md`.
 - **Situação:** em vigor.

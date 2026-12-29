@@ -17,6 +17,8 @@ Encontrar vulnerabilidades no código com agentes de IA, de dois jeitos que usam
 | Mais recursos de segurança | Segredos (arquivos e histórico do git), dependências vulneráveis (OSV), comparação com a varredura anterior, riscos aceitos com validade, trava de commit para segredos, foco por tema |
 | Agendador em Rust na bandeja | `app/`, em Tauri 2 |
 | Tela dos jobs | Aba **Jobs**: situação, duração, custo, achados novos, relatório e log |
+| Relatório pesquisável e com filtros | A mesma tela no app e no `relatorio.html` |
+| App mais especialista | Dez roteiros por assunto, usados pelo app e pelo `/security` |
 | Provedor, modelo e esforço | `semantic-kernel-rs`, com os motores Claude Code e Copilot |
 
 ## Arquitetura
@@ -50,7 +52,7 @@ Uma regra orienta a divisão: **o que dá para calcular não é pedido ao modelo
 
 1. O relógio confere a cada 20 segundos se algum agendamento venceu. Um job por vez, os outros esperam.
 2. Regras fixas primeiro, sem gastar token: segredos e dependências.
-3. Com IA: mapear, caçar e contestar. Três céticos votam em cada achado, cada um por um ângulo.
+3. Com IA: ver quais especialistas têm trabalho no código, mapear as áreas, caçar com os roteiros de cada uma e contestar. Três céticos votam em cada achado, cada um por um ângulo.
 4. O núcleo decide, compara com a execução anterior e grava o relatório.
 5. Notificação só se houver achado novo ou se o job falhar.
 
