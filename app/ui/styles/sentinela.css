@@ -1,0 +1,274 @@
+/*
+ * sentinela.css: só o que o Crivo não tem. As cores são sempre as variáveis de tokens.css.
+ */
+
+:root {
+  --largura-lateral: 252px;
+}
+
+.pagina {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e4);
+  padding-bottom: 110px;
+}
+
+.cabecalho {
+  margin-bottom: var(--e2);
+}
+
+:focus-visible {
+  outline: 2px solid var(--destaque);
+  outline-offset: 2px;
+}
+
+input:not([type="checkbox"], [type="radio"]):focus-visible,
+select:focus-visible {
+  outline: none; /* o anel do Crivo já marca o foco */
+}
+
+/* Onde você está, na barra de título. */
+.lugar {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--tamanho-p);
+  color: var(--texto-3);
+}
+
+.lugar strong {
+  color: var(--texto-2);
+  font-weight: 500;
+}
+
+/* A pílula do Crivo: o próximo horário, o que roda ou a pausa. */
+.pilula {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 var(--e3);
+  border: 1px solid var(--borda);
+  border-radius: 999px;
+  background: none;
+  color: var(--texto-3);
+  font-size: var(--tamanho-pp);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pilula:hover {
+  background: var(--superficie-3);
+  color: var(--texto-2);
+}
+
+.pilula.rodando .ponto,
+.lateral-item .rodando {
+  color: var(--sinal-ok, var(--ok));
+}
+
+.pilula.pausada .ponto {
+  color: var(--sinal-aviso, var(--aviso));
+}
+
+/* Linhas de tabela que abrem uma página. */
+.tabela {
+  font-size: var(--tamanho);
+}
+
+.tabela th {
+  font-size: var(--tamanho-p);
+}
+
+.tabela td {
+  vertical-align: middle;
+}
+
+.tabela .numero {
+  width: 72px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabela .direita,
+.tabela .hora {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--texto-3);
+}
+
+.tabela .direita {
+  text-align: right;
+}
+
+.tabela tr.abre {
+  cursor: pointer;
+  transition: background var(--transicao);
+}
+
+.tabela tr.abre:hover {
+  background: var(--superficie-2);
+}
+
+.tabela .titulo {
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tabela td.separa {
+  padding: 6px 12px;
+  background: var(--superficie-2);
+  color: var(--texto-3);
+  font-size: var(--tamanho-p);
+}
+
+.tabela td.separa::first-letter {
+  text-transform: uppercase;
+}
+
+.zero {
+  color: var(--texto-3);
+  opacity: 0.6;
+}
+
+.numeros {
+  flex-wrap: wrap;
+}
+
+.numeros strong.zero {
+  opacity: 0.45;
+}
+
+.numeros span {
+  font-size: var(--tamanho-p);
+  color: var(--texto-2);
+}
+
+/* Os dias da semana: na lista, só mostram; no formulário, são caixas de marcar. */
+.semana {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.semana span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--raio-p);
+  font-size: var(--tamanho-pp);
+  color: var(--texto-3);
+}
+
+.semana .sim,
+.semana input:checked + span {
+  background: var(--destaque);
+  color: var(--sobre-destaque);
+  font-weight: 600;
+}
+
+.semana label {
+  position: relative;
+}
+
+.semana label span {
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--borda-forte);
+  border-radius: var(--raio-m);
+  font-size: var(--tamanho);
+}
+
+.semana input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.semana input:focus-visible + span {
+  outline: 2px solid var(--destaque);
+  outline-offset: 2px;
+}
+
+fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e3);
+}
+
+fieldset:disabled {
+  opacity: 0.45;
+}
+
+.linha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--e3) var(--e5);
+}
+
+/* Na mesma altura: os dias, a hora e a caixa ao lado. */
+.linha input[type="time"],
+.linha > .marcar {
+  height: 38px;
+}
+
+.junto {
+  display: flex;
+  gap: var(--e2);
+}
+
+.junto input {
+  flex: 1;
+  min-width: 0;
+}
+
+.campo > input,
+.campo > select {
+  width: 100%;
+}
+
+.campo > .segmentado {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.rodape-etapa .falha {
+  color: var(--erro);
+  overflow-wrap: anywhere;
+}
+
+.estado-vazio {
+  align-items: flex-start;
+}
+
+/* Abaixo da barra de título: não cobre os botões da janela. */
+.avisos {
+  top: calc(var(--altura-barra) + var(--e2));
+}
+
+@media (max-width: 1100px) {
+  .pagina {
+    padding-inline: 28px;
+  }
+
+  .rodape-etapa {
+    padding-inline: 28px;
+  }
+}

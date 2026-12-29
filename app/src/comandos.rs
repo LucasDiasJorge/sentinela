@@ -3,11 +3,14 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Local};
-use sentinela_nucleo::agenda::{Agenda, Avisar, Config, Provedor};
+use sentinela_nucleo::agenda::{Agenda, Aparencia, Avisar, Config, Provedor};
+use sentinela_nucleo::comparacao::{Item, Produto};
 use sentinela_nucleo::instalacao::{self, Instalada};
+use sentinela_nucleo::modelos::{self, Modelo};
+use sentinela_nucleo::repo::ler_json;
 use sentinela_nucleo::servico::{Job, Servico};
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -129,6 +132,64 @@ pub fn ajustar(servico: S, idioma: String, avisar: Avisar) -> R<()> {
         })
         .map(drop)
         .map_err(texto)
+}
+
+#[tauri::command]
+pub fn mudar_aparencia(servico: S, aparencia: Aparencia) -> R<()> {
+    servico
+        .mudar_config(|c| {
+            c.aparencia = aparencia;
+            Ok(())
+        })
+        .map(drop)
+        .map_err(texto)
+}
+
+/// Consulta o CLI do provedor: pode levar um instante.
+#[tauri::command(async)]
+pub fn modelos(provedor: Provedor) -> Vec<Modelo> {
+    modelos::modelos(provedor)
+}
+
+#[derive(Serialize)]
+pub struct Problema {
+    #[serde(flatten)]
+    item: Item,
+    novo: bool,
+}
+
+/// Os problemas em aberto de um job, do mais grave para o menos.
+#[tauri::command(async)]
+pub fn problemas(servico: S, id: String) -> R<Vec<Problema>> {
+    let Some(relatorio) = servico.job(&id).map_err(texto)?.relatorio else {
+        return Ok(vec![]);
+    };
+    let p: Produto = ler_json(&relatorio.with_file_name("resultado.json")).map_err(texto)?;
+    let mut itens = p.abertos();
+    itens.sort_by_key(|i| std::cmp::Reverse(i.severidade));
+    Ok(itens
+        .into_iter()
+        .map(|item| Problema {
+            novo: !p.mudanca.primeira && p.mudanca.novos.contains(&item.impressao),
+            item,
+        })
+        .collect())
+}
+
+/// A janela não tem a moldura do sistema: os botões são da tela, como no Crivo.
+#[tauri::command]
+pub fn janela(janela: WebviewWindow, acao: &str) -> R<bool> {
+    let maximizada = janela.is_maximized().map_err(texto)?;
+    match acao {
+        "minimizar" => janela.minimize(),
+        "alternar" if maximizada => janela.unmaximize(),
+        "alternar" => janela.maximize(),
+        "fechar" => janela.close(),
+        _ => Ok(()),
+    }
+    .map_err(texto)?;
+    // Depois de fechar não há mais a quem perguntar.
+    Ok(janela.is_maximized().unwrap_or(false))
 }
 
 #[tauri::command]

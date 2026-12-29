@@ -11,6 +11,8 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 | V3 | Comandos em inglês; resposta no idioma do usuário |
 | V4 | Tela simples com os jobs que já rodaram |
 | V5 | Repositório próprio, com commits no seu nome |
+| V6 | Tela com o visual e a navegação do Crivo |
+| V7 | Modelo escolhido em uma lista, e não digitado |
 
 ## Decididas pela IA, para você revisar
 
@@ -48,4 +50,14 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 
 ### A8. Repositório privado
 - **Por quê:** tornar público é um clique; o contrário não desfaz o que já foi copiado.
+- **Situação:** em vigor.
+
+### A9. A lista de modelos do Copilot vem do CLI instalado
+- **Por quê:** o `copilot help config` traz os modelos daquela versão. Uma lista fixa envelheceria a cada atualização. Se o CLI não responder, vale uma lista curta embutida.
+- **Limite:** o CLI lista o que conhece, e não o que o seu plano libera. O Claude Code não tem consulta parecida, então a lista dele é mantida em `nucleo/src/modelos.rs`.
+- **Situação:** em vigor.
+
+### A10. CSS copiado do Crivo, sem o tema Vidro
+- **Por quê:** tokens, temas e peças são os mesmos arquivos, então os dois apps ficam iguais. O Vidro depende de efeitos da janela que aumentariam a parte específica do Windows.
+- **Custo:** uma mudança de estilo no Crivo precisa ser trazida à mão. `crivo.css` só tem o que veio de lá; o resto fica em `sentinela.css`.
 - **Situação:** em vigor.

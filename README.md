@@ -45,12 +45,13 @@ A resposta vem no idioma em que você escreve. Se a mensagem for só o comando, 
 
 ## Agendado
 
-Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, escolha a pasta, os dias, a hora, o **provedor** (Claude Code ou Copilot), o **modelo** e o **esforço**.
+Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, escolha a pasta, os dias, a hora, o **provedor** (Claude Code ou Copilot), o **modelo** e o **esforço**. A lista de modelos do Copilot vem do CLI instalado; quais funcionam depende do seu plano.
 
 ![Formulário de agendamento](docs/prints/agendamento.png)
 
 - Roda um job por vez. Se o computador estava desligado na hora, roda ao ligar, até 12 horas depois.
-- A aba **Jobs** mostra o que já rodou: resultado, o que é novo, duração, custo, log e o relatório.
+- **Jobs** mostra o que já rodou. Abra um para ver os problemas, o que é novo, o custo, o log e o relatório.
+- Os temas são os do [Crivo](https://github.com/LucasDiasJorge/Crivo), no ícone do pé da lateral.
 - O **custo máximo** só funciona com o Claude Code. O Copilot CLI não informa quanto gastou.
 - O clique com o botão direito traz **Rodar agora**, **Pausar agendamentos** e **Sair**.
 

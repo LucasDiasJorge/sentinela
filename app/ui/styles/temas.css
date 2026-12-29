@@ -1,0 +1,136 @@
+/*
+ * temas.css: as variações de cor do Crivo sobre o tema padrão (tokens.css).
+ * O <html> leva data-tema="minimo_plus | preto_branco | aurora" e data-modo="claro | escuro".
+ * O tema Vidro ficou de fora: ele depende do efeito da janela do Windows.
+ */
+
+:root[data-tema="preto_branco"][data-modo="claro"] {
+  --ok: #000000;
+  --ok-suave: #f0f0f0;
+  --erro: #000000;
+  --erro-suave: #e0e0e0;
+  --aviso: #000000;
+  --aviso-suave: #f5f5f5;
+}
+
+:root:is([data-tema="preto_branco"], [data-tema="minimo_plus"])[data-modo="escuro"] {
+  --fundo: #000000;
+  --fundo-solido: #000000;
+  --superficie: #0a0a0a;
+  --superficie-2: #111111;
+  --superficie-3: #1c1c1c;
+  --superficie-flutuante: #0f0f0f;
+  --borda: #262626;
+  --borda-forte: #444444;
+
+  --texto: #ffffff;
+  --texto-2: #c2c2c2;
+  --texto-3: #8c8c8c;
+
+  --destaque: #ffffff;
+  --destaque-forte: #e0e0e0;
+  --destaque-suave: #1f1f1f;
+  --sobre-destaque: #000000;
+
+  --ok: #ffffff;
+  --ok-suave: #161616;
+  --erro: #ffffff;
+  --erro-suave: #2a2a2a;
+  --aviso: #ffffff;
+  --aviso-suave: #161616;
+
+  --sombra: 0 0 0 1px #262626, 0 8px 24px rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+:root[data-tema="preto_branco"] .selo.ok {
+  background: var(--superficie-3);
+  color: var(--texto);
+}
+
+:root[data-tema="minimo_plus"] .selo:is(.ok, .erro, .aviso)::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sinal-ok);
+}
+
+:root[data-tema="minimo_plus"] .selo.erro::before {
+  background: var(--sinal-erro);
+}
+
+:root[data-tema="minimo_plus"] .selo.aviso::before {
+  background: var(--sinal-aviso);
+}
+
+:root[data-tema="aurora"][data-modo="claro"] {
+  --fundo: #f4f6fb;
+  --fundo-solido: #f4f6fb;
+  --superficie: #ffffff;
+  --superficie-2: #eceff8;
+  --superficie-3: #e2e6f3;
+  --superficie-flutuante: #ffffff;
+  --borda: #dde2ef;
+  --borda-forte: #c8cfe2;
+  --texto: #161a2b;
+  --texto-2: #4b5168;
+  --texto-3: #858aa2;
+  --destaque: #6a4fd8;
+  --destaque-forte: #5539c2;
+  --destaque-suave: #ece7fc;
+  --sobre-destaque: #ffffff;
+  --ok: #138a7a;
+  --ok-suave: #dcf2ee;
+  --erro: #c2414f;
+  --erro-suave: #f9e0e3;
+  --aviso: #a0670a;
+  --aviso-suave: #f6ebd4;
+}
+
+:root[data-tema="aurora"][data-modo="escuro"] {
+  --fundo: #0f1220;
+  --fundo-solido: #0f1220;
+  --superficie: #161a2d;
+  --superficie-2: #131628;
+  --superficie-3: #1e2338;
+  --superficie-flutuante: #1a1e33;
+  --borda: #262b44;
+  --borda-forte: #353c5c;
+  --texto: #e8eaf6;
+  --texto-2: #a8adc8;
+  --texto-3: #7a809e;
+  --destaque: #2dd4bf;
+  --destaque-forte: #5eead4;
+  --destaque-suave: #12363a;
+  --sobre-destaque: #0f1220;
+  --ok: #7ddc9a;
+  --ok-suave: #18332a;
+  --erro: #f28b9a;
+  --erro-suave: #3b1f2a;
+  --aviso: #e7b75f;
+  --aviso-suave: #332a1a;
+  --sombra: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+:root[data-tema="aurora"] .conteudo {
+  background:
+    radial-gradient(900px 420px at 100% -10%, color-mix(in srgb, var(--destaque) 9%, transparent), transparent 70%),
+    radial-gradient(700px 380px at -10% 110%, color-mix(in srgb, var(--ok) 7%, transparent), transparent 70%);
+}
+
+:root[data-tema="minimo_plus"][data-modo="escuro"] {
+  --ok: #4ade80;
+  --ok-suave: #0d2917;
+  --erro: #f87171;
+  --erro-suave: #3b1212;
+  --aviso: #facc15;
+  --aviso-suave: #322a06;
+
+  --sinal-ok: #22c55e;
+  --sinal-erro: #ef4444;
+  --sinal-aviso: #facc15;
+  --sobre-sinal: #000000;
+}

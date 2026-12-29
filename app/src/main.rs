@@ -69,6 +69,10 @@ fn main() {
             comandos::escolher_pasta,
             comandos::pausar,
             comandos::ajustar,
+            comandos::mudar_aparencia,
+            comandos::modelos,
+            comandos::problemas,
+            comandos::janela,
             comandos::iniciar_com_o_sistema,
             comandos::comandos_no_copilot,
         ])
@@ -101,12 +105,17 @@ pub fn mostrar(app: &AppHandle) {
         return;
     }
     let app = app.clone();
+    // Injetada antes de qualquer script: a tela já nasce no tema escolhido.
+    let aparencia = serde_json::to_string(&app.state::<Arc<Servico>>().config().aparencia).unwrap_or_default();
     // Fora da thread do evento: no Windows, criar a janela dentro dele trava.
     std::thread::spawn(move || {
         let r = WebviewWindowBuilder::new(&app, "principal", WebviewUrl::default())
             .title("Sentinela")
-            .inner_size(900.0, 640.0)
-            .min_inner_size(560.0, 420.0)
+            .inner_size(1120.0, 740.0)
+            .min_inner_size(960.0, 620.0)
+            .decorations(false)
+            .shadow(true)
+            .initialization_script(format!("window.__APARENCIA__ = {aparencia};"))
             .center()
             .build();
         if let Err(e) = r {

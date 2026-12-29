@@ -1,20 +1,32 @@
 <!doctype html>
-<html lang="pt">
+<html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sentinela</title>
-<link rel="stylesheet" href="estilo.css">
+<!-- Antes do CSS: a tela já nasce no tema escolhido, sem piscar. -->
+<script src="js/tema-inicial.js"></script>
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/temas.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/crivo.css">
+<link rel="stylesheet" href="styles/sentinela.css">
+<script defer src="js/textos.js"></script>
+<script defer src="js/base.js"></script>
+<script defer src="js/jobs.js"></script>
+<script defer src="js/agendas.js"></script>
+<script defer src="js/ajustes.js"></script>
+<script defer src="js/principal.js"></script>
 </head>
 <body>
-<header>
-  <nav id="abas"></nav>
-  <p id="situacao" role="status"></p>
-</header>
-<p id="erro" role="alert" hidden></p>
-<main id="tela"></main>
+<div class="janela">
+  <header class="barra-titulo" id="barra-titulo" data-tauri-drag-region="deep"></header>
+  <div class="app">
+    <aside class="lateral" id="lateral"></aside>
+    <main class="conteudo" id="conteudo"></main>
+  </div>
+</div>
+<div class="avisos" id="avisos" aria-live="polite"></div>
 <dialog id="dialogo"></dialog>
-<script src="textos.js"></script>
-<script src="app.js"></script>
 </body>
 </html>

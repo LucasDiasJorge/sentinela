@@ -1,0 +1,62 @@
+// Ajustes e o diálogo de Aparência.
+"use strict";
+const IDIOMAS = [["pt-BR", "Português"], ["en", "English"], ["es", "Español"]];
+/** Cores da miniatura: fundo, lateral, cartão, destaque e os sinais. */
+const TEMAS = {
+  minimo_plus: ["#ffffff", "#f5f5f5", "#ffffff", "#000000", "#16a34a", "#eab308", "#dc2626"],
+  preto_branco: ["#ffffff", "#f5f5f5", "#ffffff", "#000000"],
+  aurora: ["#f4f6fb", "#eceff8", "#ffffff", "#6a4fd8"],
+};
+
+function telaDeAjustes() {
+  const c = estado.config;
+  const mudar = (novo) => pedir("ajustar", { idioma: c.idioma, avisar: c.avisar, ...novo });
+  const idiomas = [["auto", t("do_sistema")], ...IDIOMAS];
+  if (!idiomas.some(([v]) => v === c.idioma)) idiomas.push([c.idioma, c.idioma]);
+  const frase = { sim: "copilot_sim", nao: "copilot_nao", outraversao: "copilot_outra" }[estado.comandos];
+  const instalar = { claude: "npm install -g @anthropic-ai/claude-code", copilot: "npm install -g @github/copilot" };
+  return pagina(t("ajustes"), null, [
+    cartao(t("geral"),
+      campo(t("idioma"), lista(c.idioma, (idioma) => mudar({ idioma }), idiomas.map(([v, n]) => opcao(v, n)))),
+      campo(t("avisar"), lista(c.avisar, (v) => mudar({ avisar: v }), ["novos", "sempre", "nunca"].map((v) => opcao(v, t(`avisar_${v}`))))),
+      h("div", { class: "campo" }, marcar(t("com_o_sistema"), estado.com_o_sistema, (ligado) => pedir("iniciar_com_o_sistema", { ligado })),
+        h("span", { class: "pequeno-texto" }, t("com_o_sistema_nota"))),
+      h("div", { class: "botoes" }, botao(t("aparencia"), abrirAparencia))),
+    cartao(t("copilot"), h("p", { class: "suave-texto" }, t(frase)), h("div", { class: "botoes" },
+      estado.comandos !== "sim" && botao(t(estado.comandos === "nao" ? "instalar" : "atualizar"), () => pedir("comandos_no_copilot", { instalar: true }), "primario"),
+      estado.comandos !== "nao" && botao(t("desinstalar"), () => pedir("comandos_no_copilot", { instalar: false })))),
+    cartao(t("provedores"), estado.provedores.map(([p, ok]) => h("div", { class: "cartao-topo" },
+      h("span", {}, nomeDoProvedor(p), !ok && h("span", { class: "pequeno-texto" }, ` ${instalar[p]}`)),
+      selo(t(ok ? "encontrado" : "nao_achado"), ok ? "ok" : "aviso")))),
+  ]);
+}
+
+function abrirAparencia() {
+  const d = document.getElementById("dialogo");
+  const mudar = async (parte) => {
+    aparencia = { ...aparencia, ...parte };
+    aplicarAparencia(aparencia); // as cores mudam na hora
+    desenhar();
+    await pedir("mudar_aparencia", { aparencia });
+  };
+  const desenhar = () => d.replaceChildren(h("form", { method: "dialog" },
+    h("h2", {}, t("aparencia")),
+    h("div", { class: "temas" }, Object.keys(TEMAS).map((id) => h("button", {
+      type: "button", class: `tema-opcao ${aparencia.tema === id ? "escolhido" : ""}`, "aria-pressed": String(aparencia.tema === id), onclick: () => mudar({ tema: id }),
+    }, miniatura(TEMAS[id]), h("strong", {}, t(id)), h("span", { class: "pequeno-texto" }, t(`${id}_sub`))))),
+    h("div", { class: "campo" }, h("span", {}, t("modo")),
+      segmentado(t("modo"), aparencia.modo, ["sistema", "claro", "escuro"].map((m) => [m, t(m)]), (modo) => mudar({ modo }))),
+    h("div", { class: "botoes" }, h("button", { type: "submit", class: "botao primario" }, t("pronto")))));
+  desenhar();
+  d.showModal();
+}
+
+function miniatura([fundo, lateral, cartaoCor, destaque, ...sinais]) {
+  const cor = (classe, valor, ...filhos) => {
+    const e = h("span", { class: classe }, filhos);
+    e.style.background = valor;
+    return e;
+  };
+  return cor("miniatura", fundo, cor("mini-lateral", lateral), h("span", { class: "mini-conteudo" },
+    cor("mini-cartao", cartaoCor, cor("mini-botao", destaque), sinais.map((s) => cor("mini-sinal", s)))));
+}
