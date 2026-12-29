@@ -109,7 +109,8 @@ pub fn atualizar(app: &AppHandle) {
     let servico = app.state::<Arc<Servico>>();
     let (config, idioma) = (servico.config(), servico.idioma());
     let t = |c| texto(c, &idioma);
-    let rodando = servico.jobs().into_iter().find(|j| j.estado == Estado::Rodando);
+    let mut rodando = servico.jobs();
+    rodando.retain(|j| j.estado == Estado::Rodando);
     let agora = Local::now();
     let proxima = config
         .agendas
@@ -117,9 +118,10 @@ pub fn atualizar(app: &AppHandle) {
         .filter(|a| a.ativa)
         .filter_map(|a| a.proxima(agora))
         .min();
-    let situacao = match (rodando, config.pausado, proxima) {
-        (Some(j), _, _) if j.lote.is_empty() => format!("{}: {}", t("rodando"), j.nome),
-        (Some(j), _, _) => format!("{}: {} ({})", t("rodando"), j.nome, j.projeto()),
+    let situacao = match (&rodando[..], config.pausado, proxima) {
+        ([j], _, _) if j.lote.is_empty() => format!("{}: {}", t("rodando"), j.nome),
+        ([j], _, _) => format!("{}: {} ({})", t("rodando"), j.nome, j.projeto()),
+        ([j, ..], _, _) => format!("{}: {} ({} {})", t("rodando"), j.nome, rodando.len(), t("projetos")),
         (_, true, _) => t("pausada").into(),
         (_, _, Some(p)) => format!("{}: {}", t("proxima"), p.format("%d/%m %H:%M")),
         _ => String::new(),

@@ -55,6 +55,9 @@ pub struct Cobertura {
     pub limites: Vec<String>,
     #[serde(default)]
     pub duvidas: Vec<String>,
+    /// Algum agente falhou ou alguma área ficou de fora: não serve para reaproveitar.
+    #[serde(default)]
+    pub incompleta: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -270,6 +273,23 @@ pub fn evolucao(produto: &Produto, repo: &Repo) -> Vec<Ponto> {
     saida.reverse();
     saida.push(ponto(produto, String::new()));
     saida
+}
+
+/// A execução mais recente que examinou exatamente este código com esta receita, inteira e
+/// há pouco tempo. O modelo não acha sempre as mesmas coisas: de tempos em tempos vale refazer.
+pub fn reaproveitavel(e: &Execucao, repo: &Repo) -> Option<Produto> {
+    const VALIDADE: chrono::Duration = chrono::Duration::days(30);
+    if e.commit.is_none() || e.alteracoes_locais || e.receita.is_empty() {
+        return None;
+    }
+    let achada = anteriores(e, repo).map(|(_, p)| p).find(|p| {
+        let a = &p.execucao;
+        p.fez.ia
+            && !p.cobertura.incompleta
+            && !a.alteracoes_locais
+            && (&a.commit, &a.receita) == (&e.commit, &e.receita)
+    });
+    achada.filter(|p| e.inicio - p.execucao.reaproveitada.unwrap_or(p.execucao.inicio) < VALIDADE)
 }
 
 /// As execuções terminadas do mesmo alvo antes desta, da mais nova para a mais velha.

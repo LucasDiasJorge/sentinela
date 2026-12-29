@@ -11,6 +11,7 @@ use sentinela_nucleo::instalacao::{self, Instalada};
 use sentinela_nucleo::modelos::{self, Modelo};
 use sentinela_nucleo::painel::{Painel, Projeto};
 use sentinela_nucleo::repo::{com_barra, gravar, nomes_dos_projetos, projetos_em, Repo};
+use sentinela_nucleo::ritmo::Ritmo;
 use sentinela_nucleo::servico::{Job, Servico};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -111,6 +112,25 @@ pub fn rodar_agora(servico: S, id: String) -> R<()> {
 #[tauri::command]
 pub fn parar(servico: S, id: String) {
     servico.parar(&id);
+}
+
+/// Volta para a fila o que um job ou um lote não terminou.
+#[tauri::command(async)]
+pub fn retomar(servico: S, id: String) -> R<()> {
+    servico.retomar(&id).map(drop).map_err(texto)
+}
+
+/// Vale na hora, inclusive para o que já está rodando.
+#[tauri::command]
+pub fn mudar_ritmo(servico: S, ritmo: Ritmo) -> R<()> {
+    ritmo.conferir().map_err(texto)?;
+    servico
+        .mudar_config(|c| {
+            c.ritmo = ritmo;
+            Ok(())
+        })
+        .map(drop)
+        .map_err(texto)
 }
 
 #[tauri::command]

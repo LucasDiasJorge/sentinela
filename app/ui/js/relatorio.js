@@ -8,8 +8,8 @@
  * acoes.codigo(arquivo, linha, texto, classe, projeto): um elemento que abre o editor, ou null.
  *   `projeto` é o de `dados.projetos`, no relatório que reúne vários.
  * acoes.vizinho(pasta): o endereço do relatório de outra execução, ou null.
- * acoes.pagina: é a página inteira (relatorio.html). Ganha o panorama, a leitura lado a
- *   lado em tela larga, o CSV e os filtros no endereço.
+ * acoes.pagina: é a página inteira (relatorio.html). Ganha o panorama, o CSV e os filtros no
+ *   endereço.
  */
 const montarRelatorio = (() => {
   const POR_VEZ = 100;
@@ -130,7 +130,7 @@ const montarRelatorio = (() => {
     if (e.key === "/") {
       e.preventDefault();
       relatorio.querySelector("input[type=search]").focus();
-    } else if (relatorio.andar && ["ArrowDown", "ArrowUp", "j", "k"].includes(e.key)) {
+    } else if (relatorio.classList.contains("pagina-inteira") && ["ArrowDown", "ArrowUp", "j", "k"].includes(e.key)) {
       if (relatorio.andar(e.key === "ArrowDown" || e.key === "j" ? 1 : -1)) e.preventDefault();
     }
   });
@@ -407,6 +407,7 @@ const montarRelatorio = (() => {
 
     // ---------- a tela ----------
     const partes = Object.fromEntries(["abas", "graus", "filtros", "contagem", "itens", "painel"].map((n) => [n, h("div", { class: `r-${n}` })]));
+    partes.painel.tabIndex = -1;
     const procurar = h("input", {
       type: "search", placeholder: t("procurar_ex"), "aria-label": t("procurar"), spellcheck: "false", autocomplete: "off",
       oninput: (e) => mudar({ busca: e.target.value }),
@@ -499,17 +500,17 @@ const montarRelatorio = (() => {
         : [partes.abas, partes.graus],
       acoes.pagina && partes.abas, barra, partes.lado, cobertura());
     raiz.andar = andar;
+    // Com espaço para as duas colunas, a leitura é lado a lado.
+    const medir = () => { ladoALado = (raiz.clientWidth || (acoes.pagina ? innerWidth - 80 : 0)) >= 1000 && !imprimindo; };
+    new ResizeObserver(() => { const antes = ladoALado; medir(); if (ladoALado !== antes) desenhar(); }).observe(raiz);
+    // O painel fica logo abaixo da barra, que muda de altura com os filtros.
+    new ResizeObserver(() => raiz.style.setProperty("--barra", `${barra.offsetHeight}px`)).observe(barra);
+    medir();
     if (acoes.pagina) {
-      const larga = matchMedia("(min-width: 1080px)");
-      const medir = () => { ladoALado = larga.matches && !imprimindo; };
-      larga.addEventListener("change", () => { medir(); desenhar(); });
-      // O painel fica logo abaixo da barra, que muda de altura com os filtros.
-      new ResizeObserver(() => raiz.style.setProperty("--barra", `${barra.offsetHeight}px`)).observe(barra);
       addEventListener("hashchange", () => mudar(doEndereco()));
       // Para imprimir: tudo o que passou no filtro, aberto e numa coluna só.
       addEventListener("beforeprint", () => { imprimindo = true; medir(); limite = Infinity; filtrados().forEach((x) => abertos.add(x)); desenhar(); });
       addEventListener("afterprint", () => { imprimindo = false; medir(); limite = POR_VEZ; abertos.clear(); desenhar(); });
-      medir();
       mudar(doEndereco());
     } else {
       desenhar();

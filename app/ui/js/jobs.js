@@ -11,11 +11,12 @@ const doLote = (id) => estado.jobs.filter((j) => j.lote === id).reverse();
 /** Um lote visto como um job só: a soma do que terminou. */
 function somar(jobs) {
   const prontos = jobs.filter((j) => j.resumo);
-  const roda = jobs.find((j) => j.estado === "rodando");
+  const rodam = jobs.filter((j) => j.estado === "rodando");
   const algum = (e) => jobs.some((j) => j.estado === e);
   return {
-    ...jobs[0], id: jobs[0].lote, jobs, roda,
-    estado: jobs.some(ativo) ? (roda || prontos.length ? "rodando" : "fila") : ["falhou", "interrompido", "parado"].find((e) => algum(e) && !prontos.length) ?? "concluido",
+    ...jobs[0], id: jobs[0].lote, jobs, rodam,
+    faltam: jobs.filter((j) => !ativo(j) && j.estado !== "concluido").length,
+    estado: jobs.some(ativo) ? (rodam.length || prontos.length ? "rodando" : "fila") : ["falhou", "interrompido", "parado"].find((e) => algum(e) && !prontos.length) ?? "concluido",
     falharam: jobs.filter((j) => j.estado === "falhou").length,
     acabaram: jobs.filter((j) => !ativo(j)).length,
     inicio: jobs.map((j) => j.inicio).filter(Boolean).sort()[0] ?? null,
@@ -50,29 +51,35 @@ function telaDeJobs() {
   }
   return pagina(t("jobs"), t("jobs_sub"), tabelaDeJobs(t("job"), linhas));
 }
-const tabelaDeJobs = (coluna, linhas) => h("div", { class: "tabela-envoltorio" }, h("table", { class: "tabela" },
+const tabelaDeJobs = (coluna, linhas) => [h("div", { class: "tabela-envoltorio" }, h("table", { class: "tabela" },
   h("thead", {}, h("tr", {}, h("th", {}, t("hora")), h("th", {}, coluna),
     GRAUS.map((g) => h("th", { class: "numero" }, t(g))), h("th", { class: "direita" }, t("duracao")))),
-  h("tbody", {}, linhas)));
+  h("tbody", {}, linhas))), h("p", { class: "pequeno-texto" }, t("teclas_lista"))];
 
 /** `projeto`: dentro de um lote, o nome é o do projeto, e não o do agendamento. */
 function linhaDoJob(j, projeto = "") {
   const abrir = () => irPara(j.jobs ? "lote" : "job", j.id);
-  const linhaDoLog = (j.roda ?? j).log[0]?.slice(9);
+  const linhaDoLog = j.log[0]?.slice(9);
   const sub = j.jobs
-    ? [ativo(j) ? `${t("n_de_total", { n: j.acabaram, total: j.jobs.length })}${j.roda ? `, ${nomeDaPasta(j.roda.tarefa.pasta)}` : ""}` : t("n_projetos", { n: j.jobs.length })]
+    ? [ativo(j) ? `${t("n_de_total", { n: j.acabaram, total: j.jobs.length })}${j.rodam.length ? `, ${j.rodam.slice(0, 3).map((x) => nomeDaPasta(x.tarefa.pasta)).join(", ")}${j.rodam.length > 3 ? "…" : ""}` : ""}` : t("n_projetos", { n: j.jobs.length })]
     : [ativo(j) && linhaDoLog ? linhaDoLog : projeto ? j.tarefa.pasta : nomeDaPasta(j.tarefa.pasta)];
   return h("tr", { class: "abre", onclick: abrir },
     h("td", { class: "hora" }, j.inicio || !projeto ? hora(j.inicio ?? j.criado) : ""),
     h("td", {}, h("div", { class: "cartao-topo" },
       h("div", {},
-        h("button", { type: "button", class: "titulo", onclick: (e) => { e.stopPropagation(); abrir(); } }, projeto || j.nome),
+        h("button", { type: "button", class: "titulo", "data-id": j.id, onclick: (e) => { e.stopPropagation(); abrir(); } }, projeto || j.nome),
         h("span", { class: "pequeno-texto quebra" }, sub)),
       h("span", { class: "botoes" }, j.jobs && ativo(j) && j.resumo && seloDoEstado(j), seloDeFalhas(j.falharam), seloDeNovos(j.resumo?.novos)))),
     j.resumo
       ? GRAUS.map((g) => h("td", { class: "numero" }, j.resumo[g] ? selo(String(j.resumo[g]), TOM[g]) : h("span", { class: "zero" }, "0")))
       : h("td", { colspan: 4, class: "numero" }, seloDoEstado(j)),
     h("td", { class: "direita" }, duracao(j)));
+}
+
+/** O que não terminou volta para a fila. O relatório aberto deixa de valer: virá outro. */
+async function retomar(id) {
+  doJob.relatorio = null;
+  await pedir("retomar", { id });
 }
 
 /** Os fatos que um job e um lote têm em comum. */
@@ -89,7 +96,7 @@ function telaDoLote() {
   const corpo = [
     ativo(l) && h("section", { class: "cartao destaque" },
       h("div", { class: "cartao-topo" }, h("h2", {}, `${t(l.estado)}: ${t("n_de_total", { n: l.acabaram, total: jobs.length })}`), botao(t("parar_tudo"), () => pedir("parar", { id: l.id }))),
-      h("p", { class: "suave-texto quebra" }, l.roda?.log[0] ? `${nomeDaPasta(l.roda.tarefa.pasta)}: ${l.roda.log[0].slice(9)}` : t("reunido_depois"))),
+      h("p", { class: "suave-texto" }, t("reunido_depois")), controleDoRitmo()),
     tabelaDeJobs(t("projetos"), jobs.map((j) => linhaDoJob(j, nomeDaPasta(j.tarefa.pasta)))),
     doJob.relatorio,
   ];
@@ -98,7 +105,8 @@ function telaDoLote() {
     rodape(
       [botao(`← ${t("jobs")}`, () => irPara("jobs"), "fantasma"),
         !ativo(l) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: l.id })) irPara("jobs"); }, "fantasma excluir")],
-      [jobs.some((j) => j.relatorio) && botao(t("abrir"), () => pedir("abrir_relatorio", { id: l.id }), "primario")]),
+      [!ativo(l) && l.faltam > 0 && botao(l.faltam === 1 ? t("falta1") : t("faltam_n", { n: l.faltam }), () => retomar(l.id), "secundario"),
+        jobs.some((j) => j.relatorio) && botao(t("abrir"), () => pedir("abrir_relatorio", { id: l.id }), "primario")]),
   ];
 }
 
@@ -109,7 +117,7 @@ function telaDoJob() {
   const corpo = [
     ativo(j) && h("section", { class: "cartao destaque" },
       h("div", { class: "cartao-topo" }, h("h2", {}, t(j.estado)), botao(t("parar"), () => pedir("parar", { id: j.id }))),
-      j.log[0] && h("p", { class: "suave-texto quebra" }, j.log[0].slice(9))),
+      j.log[0] && h("p", { class: "suave-texto quebra" }, j.log[0].slice(9)), controleDoRitmo()),
     j.erro && h("section", { class: "cartao atencao" }, h("h2", {}, t("por_que_falhou")), h("p", { class: "quebra" }, j.erro)),
     !ativo(j) && !r && !j.erro && h("section", { class: "cartao" }, h("p", { class: "suave-texto" }, t(j.estado))),
     r && !doJob.relatorio && h("section", { class: "cartao" }, h("p", { class: "suave-texto" }, t("sem_relatorio"))),
@@ -122,7 +130,8 @@ function telaDoJob() {
     rodape(
       [j.lote ? botao(`← ${j.nome}`, () => irPara("lote", j.lote), "fantasma") : botao(`← ${t("jobs")}`, () => irPara("jobs"), "fantasma"),
         !ativo(j) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: j.id })) irPara(j.lote ? "lote" : "jobs", j.lote); }, "fantasma excluir")],
-      [j.relatorio && botao(t("abrir"), () => pedir("abrir_relatorio", { id: j.id }), "primario")]),
+      [!ativo(j) && j.estado !== "concluido" && botao(t("de_novo"), () => retomar(j.id), "secundario"),
+        j.relatorio && j.estado === "concluido" && botao(t("abrir"), () => pedir("abrir_relatorio", { id: j.id }), "primario")]),
   ];
 }
 

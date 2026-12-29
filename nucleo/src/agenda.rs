@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::erro::{regra, Resultado};
 use crate::execucao::{Modo, Nivel};
 use crate::repo::{gravar_json, ler_json, no_path, Repo};
+use crate::ritmo::Ritmo;
 
 /// Se o computador estava desligado na hora, ainda roda ao ligar, até este limite.
 const TOLERANCIA: Duration = Duration::hours(12);
@@ -72,6 +73,9 @@ pub struct Tarefa {
     pub especialistas: Vec<String>,
     #[serde(default = "sim")]
     pub ia: bool,
+    /// Não repete a IA quando o código e a configuração são os mesmos da última vez.
+    #[serde(default = "sim")]
+    pub reaproveitar: bool,
     #[serde(default = "sim")]
     pub segredos: bool,
     #[serde(default = "sim")]
@@ -102,6 +106,7 @@ impl Tarefa {
             foco: String::new(),
             especialistas: vec![],
             ia: true,
+            reaproveitar: false,
             segredos: true,
             dependencias: true,
             motor: Motor::default(),
@@ -260,6 +265,7 @@ pub struct Config {
     /// Suspende todos os agendamentos sem apagá-los.
     pub pausado: bool,
     pub avisar: Avisar,
+    pub ritmo: Ritmo,
     pub aparencia: Aparencia,
     /// Instala a versão nova sem perguntar, quando ninguém está usando.
     pub atualizar_sozinho: bool,
@@ -309,6 +315,7 @@ impl Default for Config {
             idioma: "auto".into(),
             pausado: false,
             avisar: Avisar::Novos,
+            ritmo: Ritmo::default(),
             aparencia: Aparencia::default(),
             atualizar_sozinho: true,
             apresentado: false,

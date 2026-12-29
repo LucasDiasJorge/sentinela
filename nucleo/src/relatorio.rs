@@ -297,14 +297,18 @@ pub(crate) fn sobre(e: &Execucao) -> Vec<String> {
     let commit = e.commit.as_ref().map_or(t("sem_git").to_string(), |c| {
         format!("{} {}", t("commit"), &c[..c.len().min(12)])
     });
-    vec![
+    let mut saida = vec![
         format!("{alvo} ({}, {})", e.modo, e.nivel),
         if e.alteracoes_locais {
             format!("{commit}, {}", t("locais"))
         } else {
             commit
         },
-    ]
+    ];
+    if let Some(q) = e.reaproveitada {
+        saida.push(t("reaproveitada").replace("{d}", &q.format("%d/%m/%Y").to_string()));
+    }
+    saida
 }
 
 /// O que limitou a varredura, com os candidatos que não existiam no código.

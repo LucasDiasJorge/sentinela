@@ -507,6 +507,14 @@ const TEXTOS: &[(&str, [&str; 3])] = &[
         "abrir_o_dele",
         ["abrir o relatório dele", "open its report", "abrir su informe"],
     ),
+    (
+        "reaproveitada",
+        [
+            "achados da IA de {d}: o código é o mesmo",
+            "AI findings from {d}: the code is the same",
+            "hallazgos de la IA de {d}: el código es el mismo",
+        ],
+    ),
 ];
 
 /// Todos os textos num idioma, para a tela do relatório.

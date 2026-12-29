@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Mutex;
 
 use clap::{Args, Parser, Subcommand};
 use sentinela_nucleo::agenda::{pasta_dos_dados, Config, Motor, Provedor, Tarefa};
@@ -12,7 +13,8 @@ use sentinela_nucleo::execucao::{abrir, iniciar, listar, Modo, Nivel};
 use sentinela_nucleo::julgamento::Severidade;
 use sentinela_nucleo::painel::{Painel, Projeto};
 use sentinela_nucleo::repo::{com_barra, gravar, gravar_json, nomes_dos_projetos, projetos_em, Repo};
-use sentinela_nucleo::varredura::{catalogo, fechar_na_pasta, kernel_padrao, varrer, Saida};
+use sentinela_nucleo::ritmo::{Ritmo, Vagas};
+use sentinela_nucleo::varredura::{catalogo, em_paralelo, fechar_na_pasta, kernel_padrao, varrer, Saida};
 use sentinela_nucleo::{achados, idioma, instalacao, patch, sarif, segredos, Controle, Erro, Resultado};
 
 /// Saiu com problemas acima do limite pedido, e não por erro.
@@ -131,10 +133,18 @@ enum Oficina {
 
 #[derive(Args)]
 struct Varredura {
-    /// One or more projects, scanned one after the other. A folder that only holds
-    /// repositories stands for all of them
+    /// One or more projects. A folder that only holds repositories stands for all of them
     #[arg(default_value = ".")]
     paths: Vec<PathBuf>,
+    /// Projects at the same time (default: the app's setting)
+    #[arg(long, value_name = "N")]
+    jobs: Option<usize>,
+    /// Agents at the same time, across all projects (default: the app's setting)
+    #[arg(long, value_name = "N")]
+    agents: Option<usize>,
+    /// Keep the AI findings of the last run when neither the code nor the options changed
+    #[arg(long)]
+    reuse: bool,
     /// Also write one HTML report with every project
     #[arg(long, value_name = "FILE")]
     combined: Option<PathBuf>,
@@ -442,6 +452,7 @@ fn scan(v: Varredura) -> Resultado<ExitCode> {
         foco: v.focus,
         especialistas: v.specialists,
         ia: !v.no_ai,
+        reaproveitar: v.reuse,
         segredos: !v.no_secrets,
         dependencias: !v.no_deps,
         motor: Motor {
@@ -460,19 +471,49 @@ fn scan(v: Varredura) -> Resultado<ExitCode> {
         .map(|p| std::path::absolute(p).unwrap_or(p.clone()))
         .collect();
     let nomes = nomes_dos_projetos(&reais);
-    let (mut grave, mut falhou, mut partes) = (false, false, vec![]);
-    for (pasta, nome) in pastas.into_iter().zip(nomes) {
+    let do_app = pasta_dos_dados()
+        .and_then(|p| Config::ler(&p))
+        .unwrap_or_default()
+        .ritmo;
+    let ritmo = Ritmo {
+        projetos: v.jobs.unwrap_or(do_app.projetos),
+        agentes: v.agents.unwrap_or(do_app.agentes),
+    };
+    ritmo.conferir()?;
+    let vagas = Vagas::novas(ritmo.agentes);
+    let alvos: Vec<_> = pastas
+        .into_iter()
+        .zip(nomes)
+        .map(|(pasta, nome)| (pasta, nome, vagas.vez()))
+        .collect();
+    // O resultado de cada um sai inteiro: com vários ao mesmo tempo, as linhas se misturariam.
+    let tela = Mutex::new(());
+    let feitos = em_paralelo(&alvos, ritmo.projetos, |(pasta, nome, vez)| {
+        let prefixo = if varios { format!("[{nome}] ") } else { String::new() };
+        let controle = Controle::novo().ao_progresso({
+            let prefixo = prefixo.clone();
+            move |l| eprintln!("  {prefixo}{l}")
+        });
+        let tarefa = Tarefa {
+            pasta: pasta.clone(),
+            ..modelo.clone()
+        };
+        let feito = varrer(&tarefa, &idioma, &kernel_padrao, &Osv::novo(), &controle, vez, &|l| {
+            eprintln!("· {prefixo}{l}")
+        });
+        let _tela = tela.lock().unwrap();
         if varios {
             println!("\n== {nome}");
         }
-        let controle = Controle::novo().ao_progresso(|l| eprintln!("  {l}"));
-        let tarefa = Tarefa {
-            pasta,
-            ..modelo.clone()
-        };
-        let feito = varrer(&tarefa, &idioma, &kernel_padrao, &Osv::novo(), &controle, &|l| {
-            eprintln!("· {l}")
-        });
+        match &feito {
+            Ok(s) => mostrar(s),
+            Err(e) if varios => eprintln!("erro em {nome}: {e}"),
+            Err(_) => {}
+        }
+        feito
+    });
+    let (mut grave, mut falhou, mut partes) = (false, false, vec![]);
+    for ((_, nome, _), feito) in alvos.into_iter().zip(feitos) {
         let mut projeto = Projeto {
             nome,
             ..Default::default()
@@ -481,7 +522,6 @@ fn scan(v: Varredura) -> Resultado<ExitCode> {
             Ok(s) => s,
             // Um projeto que falha não impede os outros.
             Err(e) if varios => {
-                eprintln!("erro: {e}");
                 falhou = true;
                 projeto.erro = Some(e.to_string());
                 partes.push((projeto, None));
@@ -489,13 +529,6 @@ fn scan(v: Varredura) -> Resultado<ExitCode> {
             }
             Err(e) => return Err(e),
         };
-        mostrar(&saida);
-        if saida.gasto.custo_usd > 0.0 {
-            println!(
-                "custo: US$ {:.2} em {} chamada(s)",
-                saida.gasto.custo_usd, saida.gasto.chamadas
-            );
-        }
         grave |= v
             .fail_on
             .is_some_and(|limite| saida.produto.abertos().iter().any(|i| i.severidade >= limite));
@@ -539,6 +572,9 @@ fn mostrar(s: &Saida) {
         println!("  … mais {} no relatório", itens.len() - 20);
     }
     println!("relatório: {}", com_barra(&s.relatorio));
+    if s.gasto.custo_usd > 0.0 {
+        println!("custo: US$ {:.2} em {} chamada(s)", s.gasto.custo_usd, s.gasto.chamadas);
+    }
 }
 
 fn oficina(o: Oficina) -> Resultado<ExitCode> {

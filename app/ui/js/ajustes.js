@@ -54,6 +54,7 @@ function telaDeAjustes() {
       h("div", { class: "campo" }, marcar(t("com_o_sistema"), estado.com_o_sistema, (ligado) => pedir("iniciar_com_o_sistema", { ligado })),
         h("span", { class: "pequeno-texto" }, t("com_o_sistema_nota"))),
       h("div", { class: "botoes" }, botao(t("aparencia"), abrirAparencia))),
+    cartao(t("velocidade"), controleDoRitmo(), h("p", { class: "pequeno-texto" }, t("velocidade_nota"))),
     cartao(t("atualizacoes"),
       h("p", { class: "suave-texto quebra" }, situacaoDaVersao()),
       h("div", { class: "campo" }, marcar(t("atualizar_sozinho"), c.atualizar_sozinho, (ligado) => pedir("atualizar_sozinho", { ligado })),

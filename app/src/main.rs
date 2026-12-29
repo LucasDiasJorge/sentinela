@@ -18,6 +18,7 @@ use chrono::Local;
 use sentinela_nucleo::agenda::pasta_dos_dados;
 use sentinela_nucleo::dependencias::Osv;
 use sentinela_nucleo::instalacao::{self, Instalada};
+use sentinela_nucleo::ritmo::MAXIMO_DE_PROJETOS;
 use sentinela_nucleo::servico::{Aviso, Estado, Servico};
 use sentinela_nucleo::varredura::kernel_padrao;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -67,6 +68,8 @@ fn main() {
             comandos::remover_agenda,
             comandos::rodar_agora,
             comandos::parar,
+            comandos::retomar,
+            comandos::mudar_ritmo,
             comandos::apagar_job,
             comandos::abrir_relatorio,
             comandos::escolher_pastas,
@@ -166,7 +169,7 @@ fn preparar(app: &AppHandle, servico: &Servico) {
     }
 }
 
-/// As três threads: o relógio, quem roda os jobs e quem avisa a tela.
+/// As threads: o relógio, quem roda os jobs e quem avisa a tela.
 fn trabalhar(app: &AppHandle, servico: Arc<Servico>, mudou: Arc<AtomicBool>) {
     std::thread::spawn({
         let servico = servico.clone();
@@ -177,16 +180,17 @@ fn trabalhar(app: &AppHandle, servico: Arc<Servico>, mudou: Arc<AtomicBool>) {
             std::thread::sleep(Duration::from_secs(20));
         }
     });
-    std::thread::spawn({
+    // Uma por projeto possível. Quem decide quantas trabalham é o ritmo dos Ajustes.
+    for _ in 0..MAXIMO_DE_PROJETOS {
         let (app, servico) = (app.clone(), servico.clone());
-        move || loop {
+        std::thread::spawn(move || loop {
             match servico.trabalhar() {
                 Some(aviso) if aviso.mostrar => notificar(&app, &servico, &aviso),
                 Some(_) => {}
                 None => std::thread::sleep(Duration::from_millis(500)),
             }
-        }
-    });
+        });
+    }
     // Um job registra muitas linhas por segundo: junta os avisos.
     let app = app.clone();
     std::thread::spawn(move || loop {

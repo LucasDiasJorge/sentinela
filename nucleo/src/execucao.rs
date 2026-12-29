@@ -86,6 +86,13 @@ pub struct Execucao {
     /// Novos, ainda fora do git: não aparecem no diff.
     #[serde(default)]
     pub fora_do_git: Vec<String>,
+    /// O que mais decide o resultado além do código: nível, modelo, roteiros. Vazia nas
+    /// execuções que não usaram a IA do app.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub receita: String,
+    /// De quando são os achados da IA, se vieram de uma execução anterior do mesmo código.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reaproveitada: Option<DateTime<Local>>,
 }
 
 pub fn raiz_das_execucoes(repo: &Repo) -> PathBuf {
@@ -107,12 +114,18 @@ pub fn iniciar(
         escopo: escopo.to_string(),
         idioma: idioma.to_string(),
         inicio: Local::now(),
-        alteracoes_locais: commit.is_some() && !repo.git(&["status", "--porcelain"])?.is_empty(),
+        // As pastas da própria Sentinela não são o código.
+        alteracoes_locais: commit.is_some()
+            && !repo
+                .git(&["status", "--porcelain", "--", ".", ":(exclude).sentinela"])?
+                .is_empty(),
         commit,
         base: None,
         base_commit: None,
         arquivos: vec![],
         fora_do_git: vec![],
+        receita: String::new(),
+        reaproveitada: None,
     };
     if modo == Modo::Diff {
         if e.commit.is_none() {

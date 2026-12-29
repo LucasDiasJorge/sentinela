@@ -7,7 +7,7 @@ let rascunho = null;
 const agendaNova = () => ({
   id: "", nome: "", ativa: true, dias: [0, 1, 2, 3, 4], hora: "12:30",
   tarefa: {
-    pasta: "", modo: "scan", base: "", nivel: "normal", foco: "", especialistas: [], ia: true, segredos: true, dependencias: true,
+    pasta: "", modo: "scan", base: "", nivel: "normal", foco: "", especialistas: [], ia: true, reaproveitar: true, segredos: true, dependencias: true,
     motor: { provedor: (estado.provedores.find(([, ok]) => ok) ?? ["claude"])[0], modelo: "", esforco: "" },
     limite_minutos: 60, limite_usd: 0,
   },
@@ -37,13 +37,20 @@ function telaDeAgendas() {
     h("div", { class: "tabela-envoltorio" }, h("table", { class: "tabela" },
       h("thead", {}, h("tr", {}, h("th", {}, t("nome")), h("th", {}, t("dias")), h("th", {}, t("hora")), h("th", {}, t("proxima", { q: "" }).replace(/:\s*$/, "")), h("th", {}))),
       h("tbody", {}, agendas.map((a) => h("tr", { class: "abre", onclick: () => irPara("agenda", a.id) },
-        h("td", {}, h("button", { type: "button", class: "titulo", onclick: (e) => { e.stopPropagation(); irPara("agenda", a.id); } }, a.nome),
+        h("td", {}, h("button", { type: "button", class: "titulo", "data-id": a.id, onclick: (e) => { e.stopPropagation(); irPara("agenda", a.id); } }, a.nome),
           h("span", { class: "pequeno-texto", title: pastasDe(a).join("\n") }, `${alvoDe(a)}${a.tarefa.ia ? `, ${quem(a.tarefa.motor)}` : ""}`)),
         h("td", {}, h("span", { class: "semana", role: "img", "aria-label": a.dias.map((d) => longos[d]).join(", ") },
           curtos.map((l, d) => h("span", { class: a.dias.includes(d) ? "sim" : "" }, l)))),
         h("td", { class: "hora" }, a.hora),
         h("td", { class: "hora" }, situacaoDaAgenda(a)),
         h("td", { class: "direita" }, botao(t("rodar"), (e) => { e.stopPropagation(); rodarAgora(a); }, "secundario pequeno", { disabled: emAndamento(a) }))))))));
+}
+
+/** Quantas chamadas a IA pode fazer: é o que decide a duração e o consumo do plano. */
+function estimativa(tarefa, projetos) {
+  const escolhidos = tarefa.especialistas.length;
+  const n = { quick: Math.max(1, Math.ceil(escolhidos / 3)), normal: 1 + 6 * Math.max(1, Math.ceil(escolhidos / 3)), deep: 1 + 12 * (escolhidos || 3) }[tarefa.nivel];
+  return projetos > 1 ? t("estimativa_n", { n, total: (n * projetos).toLocaleString(local()) }) : t("estimativa", { n });
 }
 
 /** Um caminho por projeto. A primeira linha existe sempre, para quem prefere digitar. */
@@ -78,6 +85,7 @@ function campoDosEspecialistas(tarefa, redesenhar) {
     }),
     manual && h("div", { class: "especialistas" }, estado.especialistas.map((e) => marcar(e.nome, escolhidos.includes(e.id), (v) => {
       tarefa.especialistas = v ? [...tarefa.especialistas, e.id] : tarefa.especialistas.filter((o) => o !== e.id);
+      redesenhar();
     }))),
     h("span", { class: "pequeno-texto" }, t(manual ? "esp_escolher_nota" : "esp_auto_nota")));
 }
@@ -161,7 +169,8 @@ function telaDaAgenda() {
             onchange: (e) => { a.dias = e.target.checked ? [...a.dias, n].sort() : a.dias.filter((o) => o !== n); },
           }), h("span", { "aria-hidden": "true" }, l))))),
         campo(t("hora"), h("input", { type: "time", value: a.hora, oninput: (e) => { a.hora = e.target.value; } })),
-        marcar(t("ligado"), a.ativa, (v) => { a.ativa = v; }))),
+        marcar(t("ligado"), a.ativa, (v) => { a.ativa = v; })),
+        x.ia && h("div", { class: "campo" }, marcar(t("reaproveitar"), x.reaproveitar, (v) => { x.reaproveitar = v; }), h("span", { class: "pequeno-texto" }, t("reaproveitar_nota")))),
       cartao(t("com_quem"), h("p", { class: "suave-texto" }, t("com_quem_sub")),
         h("fieldset", { disabled: !x.ia },
           h("div", { class: "campos" },
@@ -169,13 +178,14 @@ function telaDaAgenda() {
               estado.provedores.map(([p, ok]) => opcao(p, ok ? nomeDoProvedor(p) : t("nao_instalado", { p: nomeDoProvedor(p) }))))),
             campoDoModelo(x.motor, redesenhar),
             campo(t("esforco"), lista(x.motor.esforco, (v) => { x.motor.esforco = v; }, [opcao("", t("padrao")), ...ESFORCOS.map((e) => opcao(e, e))])),
-            campo(t("nivel"), lista(x.nivel, (v) => { x.nivel = v; }, ["quick", "normal", "deep"].map((n) => opcao(n, t(n))))),
+            campo(t("nivel"), lista(x.nivel, (v) => { x.nivel = v; redesenhar(); }, ["quick", "normal", "deep"].map((n) => opcao(n, t(n))))),
             campo(t("prazo"), h("input", { type: "number", min: 1, max: 720, value: x.limite_minutos, oninput: (e) => { x.limite_minutos = e.target.valueAsNumber || 0; } })),
             x.motor.provedor === "claude" && campo(t("teto"), h("input", {
               type: "number", min: 0, step: "0.5", placeholder: t("sem_limite"), value: x.limite_usd || "",
               oninput: (e) => { x.limite_usd = e.target.valueAsNumber || 0; },
             }))),
           x.motor.provedor === "copilot" && h("p", { class: "pequeno-texto" }, `${t("modelos_do_plano")} ${t("teto_copilot")}`),
+          h("p", { class: "pequeno-texto" }, estimativa(x, a.pastas.length)),
           a.pastas.length > 1 && h("p", { class: "pequeno-texto" }, t("por_projeto_nota")),
           campoDosEspecialistas(x, redesenhar),
           campo(t("foco"), texto(x, "foco", { placeholder: t("foco_ex") })))),

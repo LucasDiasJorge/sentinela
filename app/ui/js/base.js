@@ -118,3 +118,22 @@ const dinheiro = (v) => v.toLocaleString(local(), { style: "currency", currency:
 const diasDaSemana = (formato) => [0, 1, 2, 3, 4, 5, 6].map((n) =>
   new Date(2024, 0, 1 + n).toLocaleDateString(local(), { weekday: formato }));
 const ativo = (j) => j.estado === "rodando" || j.estado === "fila";
+
+// ---------- velocidade ----------
+/** Projetos e agentes ao mesmo tempo. */
+const RITMOS = { leve: [1, 3], equilibrada: [3, 6], rapida: [5, 12] };
+/** Vale na hora, inclusive para o que já está rodando. */
+function controleDoRitmo() {
+  const { projetos, agentes } = estado.config.ritmo;
+  const mudar = (p, a) => pedir("mudar_ritmo", { ritmo: { projetos: p, agentes: a } });
+  const atual = Object.keys(RITMOS).find((r) => String(RITMOS[r]) === String([projetos, agentes]));
+  const contador = (rotulo, valor, maximo, aoMudar) => h("div", { class: "campo" }, h("span", {}, rotulo),
+    h("div", { class: "contador", role: "group", "aria-label": rotulo },
+      h("button", { type: "button", "aria-label": `${t("menos")}: ${rotulo}`, disabled: valor <= 1, onclick: () => aoMudar(valor - 1) }, "−"),
+      h("output", {}, String(valor)),
+      h("button", { type: "button", "aria-label": `${t("mais")}: ${rotulo}`, disabled: valor >= maximo, onclick: () => aoMudar(valor + 1) }, "+")));
+  return h("div", { class: "linha" },
+    h("div", { class: "campo" }, h("span", {}, t("velocidade")), segmentado(t("velocidade"), atual, Object.keys(RITMOS).map((r) => [r, t(r)]), (r) => mudar(...RITMOS[r]))),
+    contador(t("ao_mesmo_tempo_p"), projetos, 10, (n) => mudar(n, agentes)),
+    contador(t("ao_mesmo_tempo_a"), agentes, 32, (n) => mudar(projetos, n)));
+}

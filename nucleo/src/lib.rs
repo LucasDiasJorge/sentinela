@@ -24,6 +24,7 @@ pub mod patch;
 pub mod rede;
 pub mod relatorio;
 pub mod repo;
+pub mod ritmo;
 pub mod sarif;
 pub mod segredos;
 pub mod servico;

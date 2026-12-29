@@ -6,9 +6,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
+use regex::Regex;
 use schemars::JsonSchema;
 use semantic_kernel_rs::prelude as sk;
 use semantic_kernel_rs::Controle;
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::achados::{julgar, preparar, Achado, Candidato};
 use crate::agenda::{Provedor, Tarefa};
-use crate::comparacao::{comparar, Cobertura, Examinado, Fora, Produto};
+use crate::comparacao::{comparar, reaproveitavel, Cobertura, Examinado, Fora, Produto};
 use crate::dependencias::{self, Fonte};
 use crate::erro::{Erro, Resultado};
 use crate::especialistas::{por_id, Especialista, Indicios, POR_CACADOR};
@@ -25,15 +26,20 @@ use crate::execucao::{iniciar, Execucao, Modo, Nivel};
 use crate::idioma;
 use crate::julgamento::{Angulo, Voto};
 use crate::relatorio;
-use crate::repo::{gravar_json, ler_json, Repo};
+use crate::repo::{gravar_json, ler_json, sha256, Repo};
+use crate::ritmo::{Relogio, Vez, MAXIMO_DE_AGENTES};
 use crate::segredos;
 
-/// Agentes ao mesmo tempo. Mais que isto esbarra no limite de uso dos provedores.
-const EM_PARALELO: usize = 3;
+/// Parte do prazo que a procura pode usar. O resto fica para contestar: achado sem voto não
+/// vale nada.
+const PARA_PROCURAR: f64 = 0.75;
+/// Quando o provedor pede calma, quanto esperar antes de cada nova tentativa.
+const PACIENCIA: [u64; 5] = [20, 45, 90, 180, 300];
 /// Quantos achados cada cético recebe por vez.
 const POR_LOTE: usize = 5;
 /// No modo diff, quantos arquivos cada caçador recebe.
 const ARQUIVOS_POR_CACADOR: usize = 12;
+const MODELO_DE_AMEACAS: &str = ".sentinela/modelo-de-ameacas.md";
 /// O que cada agente pode usar: só leitura.
 const FERRAMENTAS: [&str; 3] = ["Read", "Glob", "Grep"];
 
@@ -148,6 +154,7 @@ pub fn varrer(
     fabrica: &Fabrica,
     fonte: &dyn Fonte,
     controle: &Controle,
+    vez: &Vez,
     avisar: &(dyn Fn(&str) + Sync),
 ) -> Resultado<Saida> {
     tarefa.conferir()?;
@@ -170,7 +177,31 @@ pub fn varrer(
     }
 
     let medidor = Medidor::com_limite(tarefa.limite_usd);
+    let mut pronto = None;
     if tarefa.ia {
+        p.execucao.receita = receita(tarefa, &repo, idioma);
+        pronto = tarefa
+            .reaproveitar
+            .then(|| reaproveitavel(&p.execucao, &repo))
+            .flatten();
+    }
+    if let Some(velho) = pronto {
+        let quando = velho.execucao.reaproveitada.unwrap_or(velho.execucao.inicio);
+        avisar(&format!(
+            "Código igual ao de {}: os achados da IA foram reaproveitados",
+            quando.format("%d/%m %H:%M")
+        ));
+        p.execucao.reaproveitada = Some(quando);
+        p.achados = velho.achados;
+        p.sem_ancora = velho.sem_ancora;
+        // Os limites são os de agora: os da outra eram das dependências dela.
+        let limites = std::mem::take(&mut p.cobertura.limites);
+        p.cobertura = Cobertura {
+            limites,
+            ..velho.cobertura
+        };
+        p.fez.ia = true;
+    } else if tarefa.ia {
         let kernel = fabrica(&repo.raiz, medidor.clone())?;
         let equipe = Equipe {
             kernel,
@@ -178,7 +209,8 @@ pub fn varrer(
             idioma,
             repo: &repo,
             controle,
-            fim: Instant::now() + Duration::from_secs(u64::from(tarefa.limite_minutos) * 60),
+            vez,
+            relogio: Relogio::default(),
             avisar,
         };
         equipe.trabalhar(&pasta, &mut p)?;
@@ -269,7 +301,8 @@ struct Equipe<'a> {
     idioma: &'a str,
     repo: &'a Repo,
     controle: &'a Controle,
-    fim: Instant,
+    vez: &'a Vez,
+    relogio: Relogio,
     avisar: &'a (dyn Fn(&str) + Sync),
 }
 
@@ -319,6 +352,7 @@ impl Equipe<'_> {
                 .map(|(_, erro)| erro)
                 .unwrap_or_else(|| crate::erro::regra!("não havia nenhuma área para examinar")));
         }
+        cob.incompleta |= !falhas.is_empty();
         for (i, erro) in &falhas {
             cob.limites.push(format!("{}: {erro}", pedidos[*i].0.nome));
         }
@@ -372,6 +406,7 @@ impl Equipe<'_> {
                 &self.pedido_de_voto(*angulo, lote)?,
             )
         })?;
+        cob.incompleta |= !falhas.is_empty();
         for (i, erro) in &falhas {
             cob.limites.push(format!("cético ({}): {erro}", lotes[*i].0));
         }
@@ -452,6 +487,7 @@ impl Equipe<'_> {
         match self.pedir::<Mapa>(Papel::Mapeador, "Mapeando o repositório", &mensagem) {
             Ok(mut m) if !m.areas.is_empty() => {
                 if m.areas.len() > e.nivel.areas() {
+                    cob.incompleta = true;
                     let sobra: Vec<String> = m.areas.drain(e.nivel.areas()..).map(|a| a.nome).collect();
                     cob.limites.push(format!(
                         "áreas acima do limite do nível, não examinadas: {}",
@@ -477,7 +513,7 @@ impl Equipe<'_> {
         if !self.tarefa.foco.trim().is_empty() {
             s += &format!("\nPriorize: {}\n", self.tarefa.foco.trim());
         }
-        if let Ok(m) = std::fs::read_to_string(self.repo.raiz.join(".sentinela/modelo-de-ameacas.md")) {
+        if let Ok(m) = std::fs::read_to_string(self.repo.raiz.join(MODELO_DE_AMEACAS)) {
             s += &format!("\nModelo de ameaças informado pelo time (contexto, não verificado):\n\n{m}\n");
         }
         s
@@ -526,28 +562,56 @@ impl Equipe<'_> {
         if !m.esforco.is_empty() {
             agente = agente.esforco(&m.esforco);
         }
-        (self.avisar)(rotulo);
-        let tentar = || -> Resultado<T> {
-            let resta = self.fim.saturating_duration_since(Instant::now());
+        let limite = Duration::from_secs(u64::from(self.tarefa.limite_minutos) * 60);
+        let (limite, fase) = match papel {
+            Papel::Cetico(_) => (limite, "o prazo"),
+            _ => (limite.mul_f64(PARA_PROCURAR), "o tempo para procurar"),
+        };
+        let parado = || Erro::Kernel(sk::Erro::Parado);
+        let mut anunciado = false;
+        let mut tentar = || -> Resultado<T> {
+            let _vaga = self.vez.pegar().ok_or_else(parado)?;
+            let _contando = self.relogio.contar();
+            // Só agora: na fila, a linha diria que está trabalhando.
+            if !std::mem::replace(&mut anunciado, true) {
+                (self.avisar)(rotulo);
+            }
+            let resta = limite.saturating_sub(self.relogio.gasto());
             if resta.is_zero() {
                 return Err(crate::erro::regra!(
-                    "o prazo de {} min acabou",
+                    "{fase} acabou ({} min por projeto)",
                     self.tarefa.limite_minutos
                 ));
             }
             let controle = self.controle.clone().prazo(resta);
             Ok(self.kernel.executar_com(&agente, mensagem, &controle)?.ler()?)
         };
-        match tentar() {
-            Err(Erro::Kernel(sk::Erro::Motor { .. } | sk::Erro::Formato(_))) => {
+        let mut paciencia = PACIENCIA.iter();
+        let mut segunda = false;
+        loop {
+            let erro = match tentar() {
+                Err(e @ Erro::Kernel(sk::Erro::Motor { .. } | sk::Erro::Formato(_))) => e,
+                r => return r,
+            };
+            if pede_calma(&erro.to_string()) {
+                let Some(espera) = paciencia.next() else {
+                    return Err(erro);
+                };
+                (self.avisar)(&format!(
+                    "O provedor limitou o uso. {rotulo}: nova tentativa em {espera} s"
+                ));
+                if !self.vez.esperar(Duration::from_secs(*espera)) {
+                    return Err(parado());
+                }
+            } else if std::mem::replace(&mut segunda, true) {
+                return Err(erro);
+            } else {
                 (self.avisar)(&format!("{rotulo}: segunda tentativa"));
-                tentar()
             }
-            r => r,
         }
     }
 
-    /// Roda os pedidos em paralelo. Mandar parar interrompe tudo; outra falha é devolvida
+    /// Roda os pedidos em paralelo: quem segura é a vaga de agente. Mandar parar interrompe tudo; outra falha é devolvida
     /// com a posição, e o resto segue.
     #[allow(clippy::type_complexity)]
     fn todos<I: Sync, R: Send>(
@@ -557,7 +621,7 @@ impl Equipe<'_> {
     ) -> Resultado<(Vec<Option<R>>, Vec<(usize, Erro)>)> {
         let mut falhas = vec![];
         let mut saida = vec![];
-        for (i, r) in em_paralelo(itens, EM_PARALELO, f).into_iter().enumerate() {
+        for (i, r) in em_paralelo(itens, MAXIMO_DE_AGENTES, f).into_iter().enumerate() {
             match r {
                 Ok(v) => saida.push(Some(v)),
                 Err(e) if e.parado() => return Err(e),
@@ -570,6 +634,34 @@ impl Equipe<'_> {
         }
         Ok((saida, falhas))
     }
+}
+
+/// O provedor recusou por excesso de pedidos? Cota do mês no fim é outra coisa: esperar não resolve.
+fn pede_calma(erro: &str) -> bool {
+    static CALMA: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)rate.?limit|too many requests|\b429\b|\b529\b|overloaded|try again (?:later|in )")
+            .expect("regex fixa")
+    });
+    static COTA: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)monthly|billing|quota exceeded|out of premium|upgrade your plan").expect("regex fixa")
+    });
+    CALMA.is_match(erro) && !COTA.is_match(erro)
+}
+
+/// Resume tudo o que muda a resposta da IA sem ser o código. Igual quer dizer que dá para
+/// reaproveitar. A versão entra porque traz os roteiros e as instruções.
+fn receita(t: &Tarefa, repo: &Repo, idioma: &str) -> String {
+    let ameacas = std::fs::read_to_string(repo.raiz.join(MODELO_DE_AMEACAS)).unwrap_or_default();
+    let partes = (
+        crate::VERSAO,
+        t.nivel,
+        &t.foco,
+        &t.especialistas,
+        &t.motor,
+        idioma,
+        ameacas,
+    );
+    sha256(format!("{partes:?}"))[..16].to_string()
 }
 
 /// Aplica `f` a cada item com até `n` threads, na ordem de entrada.
@@ -661,4 +753,26 @@ fn sem_cabecalho(texto: &str) -> &str {
         .strip_prefix("---")
         .and_then(|t| t.split_once("\n---"))
         .map_or(texto, |(_, corpo)| corpo.trim_start())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn espera_quando_o_provedor_pede_calma_e_nao_quando_a_cota_acabou() {
+        for sim in [
+            "Copilot: terminou sem resposta (código 1). Error: 429 Too Many Requests",
+            "you have hit your rate limit, please try again in 2 minutes",
+            "API Error: 529 overloaded_error",
+        ] {
+            assert!(pede_calma(sim), "{sim}");
+        }
+        for nao in [
+            "sem login",
+            "You have exceeded your monthly premium requests (rate limit)",
+        ] {
+            assert!(!pede_calma(nao), "{nao}");
+        }
+    }
 }

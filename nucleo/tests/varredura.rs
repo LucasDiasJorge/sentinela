@@ -13,6 +13,7 @@ use sentinela_nucleo::execucao::Nivel;
 use sentinela_nucleo::julgamento::Situacao;
 use sentinela_nucleo::painel::{Estado as EstadoDoItem, Painel, Projeto};
 use sentinela_nucleo::repo::{git, Repo};
+use sentinela_nucleo::ritmo::{Ritmo, Vagas};
 use sentinela_nucleo::servico::{Estado, Servico};
 use sentinela_nucleo::varredura::{varrer, Medidor, Saida};
 use sentinela_nucleo::Erro as Falha;
@@ -80,7 +81,18 @@ fn cada_area_recebe_os_especialistas_do_que_existe_nela() {
                 .construir()?)
         }
     };
-    let varrer = |t: &Tarefa, ids: Value| varrer(t, "pt", &nucleo(ids), &SemRede, &Controle::novo(), &|_| {}).unwrap();
+    let varrer = |t: &Tarefa, ids: Value| {
+        varrer(
+            t,
+            "pt",
+            &nucleo(ids),
+            &SemRede,
+            &Controle::novo(),
+            &Vagas::novas(3).vez(),
+            &|_| {},
+        )
+        .unwrap()
+    };
     let dos = |papel: &str| -> Vec<String> {
         let todas = std::mem::take(&mut *recebidas.lock().unwrap());
         todas.into_iter().filter(|(p, _)| p == papel).map(|(_, i)| i).collect()
@@ -156,7 +168,15 @@ fn kernel(pasta: &Path, m: Medidor) -> Result<Kernel, Falha> {
 }
 
 fn rodar(t: &Tarefa) -> Result<Saida, Falha> {
-    varrer(t, "pt-BR", &kernel, &SemRede, &Controle::novo(), &|_| {})
+    varrer(
+        t,
+        "pt-BR",
+        &kernel,
+        &SemRede,
+        &Controle::novo(),
+        &Vagas::novas(3).vez(),
+        &|_| {},
+    )
 }
 
 #[test]
@@ -250,7 +270,15 @@ fn provedor_que_nao_responde_e_falha_e_nao_relatorio_vazio() {
             .pasta(pasta)
             .construir()?)
     };
-    let r = varrer(&tarefa, "pt", &quebrado, &SemRede, &Controle::novo(), &|_| {});
+    let r = varrer(
+        &tarefa,
+        "pt",
+        &quebrado,
+        &SemRede,
+        &Controle::novo(),
+        &Vagas::novas(3).vez(),
+        &|_| {},
+    );
     assert!(r.err().unwrap().to_string().contains("sem login"));
 }
 
@@ -371,6 +399,141 @@ fn varios_projetos_viram_um_lote_que_avisa_uma_vez_e_reune_o_relatorio() {
 }
 
 #[test]
+fn roda_varios_ao_mesmo_tempo_ate_o_limite_e_retoma_so_o_que_faltou() {
+    let projetos: Vec<_> = (0..4).map(|_| projeto()).collect();
+    let d = tempfile::tempdir().unwrap();
+    // (projetos agora, pico); cada agente demora um pouco para se sobreporem.
+    let em_uso: Arc<Mutex<(Vec<std::path::PathBuf>, usize, usize)>> = Arc::default();
+    let nucleo = {
+        let em_uso = em_uso.clone();
+        move |pasta: &Path, m: Medidor| {
+            let em_uso = em_uso.clone();
+            let motor = move |p: &Pedido, c: &Contexto| {
+                {
+                    let mut u = em_uso.lock().unwrap();
+                    u.0.push(p.pasta.clone());
+                    let mut distintos = u.0.clone();
+                    distintos.sort();
+                    distintos.dedup();
+                    u.1 = u.1.max(distintos.len());
+                    u.2 = u.2.max(u.0.len());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                let mut u = em_uso.lock().unwrap();
+                let i = u.0.iter().position(|x| *x == p.pasta).unwrap();
+                u.0.remove(i);
+                modelo(p, c)
+            };
+            Ok(Kernel::construtor()
+                .motor_chamado("claude", motor)
+                .filtro(m)
+                .pasta(pasta)
+                .construir()?)
+        }
+    };
+    let s = Arc::new(Servico::abrir(d.path().into(), Box::new(nucleo), Box::new(SemRede), Box::new(|| {})).unwrap());
+    s.mudar_config(|c| {
+        c.ritmo = Ritmo {
+            projetos: 3,
+            agentes: 4,
+        };
+        Ok(())
+    })
+    .unwrap();
+    let mut a = agenda(projetos[0].path());
+    a.outras = projetos[1..].iter().map(|p| p.path().into()).collect();
+    let id = s.salvar_agenda(a).unwrap().agendas[0].id.clone();
+    s.rodar_agora(&id).unwrap();
+    let lote = s.jobs()[0].lote.clone();
+
+    let avisos: usize = std::thread::scope(|t| {
+        let trabalhadores: Vec<_> = (0..5)
+            .map(|_| {
+                t.spawn(|| {
+                    let mut avisos = 0;
+                    while s
+                        .jobs()
+                        .iter()
+                        .any(|j| matches!(j.estado, Estado::Fila | Estado::Rodando))
+                    {
+                        match s.trabalhar() {
+                            Some(a) => avisos += usize::from(a.mostrar),
+                            None => std::thread::sleep(std::time::Duration::from_millis(5)),
+                        }
+                    }
+                    avisos
+                })
+            })
+            .collect();
+        trabalhadores.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert_eq!(avisos, 1, "um aviso pelo lote");
+    assert!(s.lote(&lote).iter().all(|j| j.estado == Estado::Concluido));
+    let (distintos, agentes) = {
+        let u = em_uso.lock().unwrap();
+        (u.1, u.2)
+    };
+    assert!(
+        (2..=3).contains(&distintos) && (3..=4).contains(&agentes),
+        "{distintos} {agentes}"
+    );
+
+    // Parado no meio: volta só o que faltou, com a configuração de agora.
+    s.rodar_agora(&id).unwrap();
+    let lote = s.jobs()[0].lote.clone();
+    s.trabalhar().unwrap();
+    s.parar(&lote);
+    let mut a = s.config().agendas[0].clone();
+    a.tarefa.nivel = Nivel::Quick;
+    s.salvar_agenda(a).unwrap();
+    assert_eq!(s.retomar(&lote).unwrap(), 3);
+    assert!(s.retomar(&lote).is_err(), "já voltou para a fila");
+    let jobs = s.lote(&lote);
+    assert_eq!(jobs[0].estado, Estado::Concluido);
+    assert!(jobs[1..]
+        .iter()
+        .all(|j| j.estado == Estado::Fila && j.tarefa.nivel == Nivel::Quick));
+    let pastas: Vec<_> = jobs.iter().map(|j| j.tarefa.pasta.clone()).collect();
+    assert_eq!(
+        pastas,
+        projetos.iter().map(|p| p.path().to_path_buf()).collect::<Vec<_>>()
+    );
+    s.parar(&lote);
+}
+
+#[test]
+fn codigo_igual_reaproveita_a_ia_e_qualquer_mudanca_refaz() {
+    let p = projeto();
+    let mut tarefa = Tarefa::nova(p.path().into());
+    let chamadas = |t: &Tarefa| rodar(t).unwrap().gasto.chamadas;
+    assert_eq!(chamadas(&tarefa), 5);
+    tarefa.reaproveitar = true;
+    let s = rodar(&tarefa).unwrap();
+    assert_eq!(
+        (s.gasto.chamadas, s.produto.resumo().high, s.produto.resumo().novos),
+        (0, 1, 0)
+    );
+    assert!(s.produto.execucao.reaproveitada.is_some() && !s.produto.cobertura.examinado.is_empty());
+    let texto = std::fs::read_to_string(s.relatorio.with_extension("md")).unwrap();
+    assert!(texto.contains("o código é o mesmo"), "{texto}");
+
+    // Outro modelo, outra análise. E o risco aceito não conta como mudança no código.
+    tarefa.motor.modelo = "outro".into();
+    assert_eq!(chamadas(&tarefa), 5);
+    aceitar(
+        &Repo::achar(p.path()).unwrap(),
+        s.relatorio.parent().unwrap(),
+        "A1",
+        "só a rede interna chega aqui",
+        30,
+    )
+    .unwrap();
+    assert_eq!(chamadas(&tarefa), 0);
+    std::fs::write(p.path().join("novo.js"), "x();\n").unwrap();
+    assert_eq!(chamadas(&tarefa), 5, "há alteração fora do git");
+}
+
+#[test]
 fn parar_vale_para_o_que_roda_e_para_o_que_espera() {
     let (p, d) = (projeto(), tempfile::tempdir().unwrap());
     let chamadas = Arc::new(AtomicUsize::new(0));
@@ -440,7 +603,16 @@ fn modelo_e_esforco_chegam_ao_claude_code() {
     tarefa.nivel = Nivel::Quick;
     tarefa.motor.modelo = "opus".into();
     tarefa.motor.esforco = "high".into();
-    let s = varrer(&tarefa, "pt", &real, &SemRede, &Controle::novo(), &|_| {}).unwrap();
+    let s = varrer(
+        &tarefa,
+        "pt",
+        &real,
+        &SemRede,
+        &Controle::novo(),
+        &Vagas::novas(3).vez(),
+        &|_| {},
+    )
+    .unwrap();
     assert!((s.gasto.custo_usd - 0.02).abs() < 1e-9);
     let a = std::fs::read_to_string(args).unwrap();
     for esperado in [
