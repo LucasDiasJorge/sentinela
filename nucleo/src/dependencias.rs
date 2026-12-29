@@ -370,6 +370,18 @@ pub fn consultar(repo: &Repo, escopo: &str, fonte: &dyn Fonte) -> Resultado<Cons
 }
 
 fn severidade_de(v: &Value) -> Option<Severidade> {
+    // "Sem manutenção" é um aviso para planejar a troca, e não uma falha explorável.
+    let so_aviso = v["affected"].as_array().is_some_and(|a| {
+        a.iter().any(|a| {
+            matches!(
+                a["database_specific"]["informational"].as_str(),
+                Some("unmaintained" | "notice")
+            )
+        })
+    });
+    if so_aviso {
+        return Some(Severidade::Low);
+    }
     let palavra = match v["database_specific"]["severity"].as_str() {
         Some("LOW") => Some(Severidade::Low),
         Some("MODERATE" | "MEDIUM") => Some(Severidade::Medium),
@@ -553,6 +565,13 @@ mod testes {
         let texto = "[[package]]\nname = \"meu\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nsource = \"registry+https://x\"\n";
         let p = do_toml(texto, "crates.io", "Cargo.lock").unwrap();
         assert_eq!((p.len(), p[0].nome.as_str()), (1, "serde"));
+    }
+
+    #[test]
+    fn pacote_sem_manutencao_nao_e_vulnerabilidade_media() {
+        let v = |tipo: &str| json!({ "affected": [{ "database_specific": { "informational": tipo } }] });
+        assert_eq!(severidade_de(&v("unmaintained")), Some(Severidade::Low));
+        assert_eq!(severidade_de(&v("unsound")), None);
     }
 
     /// Notas publicadas nos exemplos da FIRST.
