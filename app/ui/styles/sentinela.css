@@ -249,6 +249,13 @@ fieldset:disabled {
   flex-wrap: wrap;
 }
 
+.especialistas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: var(--e2) var(--e4);
+  padding: var(--e2) 0;
+}
+
 .rodape-etapa .falha {
   color: var(--erro);
   overflow-wrap: anywhere;

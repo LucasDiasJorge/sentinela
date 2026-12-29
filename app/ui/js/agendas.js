@@ -7,7 +7,7 @@ let rascunho = null;
 const agendaNova = () => ({
   id: "", nome: "", ativa: true, dias: [0, 1, 2, 3, 4], hora: "12:30",
   tarefa: {
-    pasta: "", modo: "scan", base: "", nivel: "normal", foco: "", ia: true, segredos: true, dependencias: true,
+    pasta: "", modo: "scan", base: "", nivel: "normal", foco: "", especialistas: [], ia: true, segredos: true, dependencias: true,
     motor: { provedor: (estado.provedores.find(([, ok]) => ok) ?? ["claude"])[0], modelo: "", esforco: "" },
     limite_minutos: 60, limite_usd: 0,
   },
@@ -41,6 +41,22 @@ function telaDeAgendas() {
         h("td", { class: "hora" }, a.hora),
         h("td", { class: "hora" }, situacaoDaAgenda(a)),
         h("td", { class: "direita" }, botao(t("rodar"), (e) => { e.stopPropagation(); rodarAgora(a); }, "secundario pequeno", { disabled: emAndamento(a) }))))))));
+}
+
+/** Automático ou só os marcados. Marcar nenhum vale como automático. */
+function campoDosEspecialistas(tarefa, redesenhar) {
+  const escolhidos = tarefa.especialistas;
+  const manual = tarefa.escolhendo ?? escolhidos.length > 0;
+  return h("div", { class: "campo" }, h("span", {}, t("especialistas")),
+    segmentado(t("especialistas"), manual, [[false, t("esp_auto")], [true, t("esp_escolher")]], (v) => {
+      tarefa.escolhendo = v;
+      if (!v) tarefa.especialistas = [];
+      redesenhar();
+    }),
+    manual && h("div", { class: "especialistas" }, estado.especialistas.map((e) => marcar(e.nome, escolhidos.includes(e.id), (v) => {
+      tarefa.especialistas = v ? [...tarefa.especialistas, e.id] : tarefa.especialistas.filter((o) => o !== e.id);
+    }))),
+    h("span", { class: "pequeno-texto" }, t(manual ? "esp_escolher_nota" : "esp_auto_nota")));
 }
 
 /** A lista de modelos do provedor, com a saída para um que não está nela. */
@@ -82,9 +98,11 @@ function telaDaAgenda() {
 
   const salvar = async (e) => {
     e.preventDefault();
+    // O que é só da tela fica de fora.
     const { digitando, ...motor } = x.motor;
+    const { escolhendo, ...tarefa } = x;
     try {
-      await invoke("salvar_agenda", { agenda: { ...a, tarefa: { ...x, motor } } });
+      await invoke("salvar_agenda", { agenda: { ...a, tarefa: { ...tarefa, motor } } });
       rascunho = null;
       await atualizar();
       avisar(t("salvo"));
@@ -135,6 +153,7 @@ function telaDaAgenda() {
               oninput: (e) => { x.limite_usd = e.target.valueAsNumber || 0; },
             }))),
           x.motor.provedor === "copilot" && h("p", { class: "pequeno-texto" }, `${t("modelos_do_plano")} ${t("teto_copilot")}`),
+          campoDosEspecialistas(x, redesenhar),
           campo(t("foco"), texto(x, "foco", { placeholder: t("foco_ex") })))),
     ]),
     rodape(
