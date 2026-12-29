@@ -39,6 +39,10 @@ fn main() {
             Box::new(move || mudou.store(true, Ordering::Relaxed)),
         )
     });
+    let servico = servico.map(|s| match pasta_dos_relatorios() {
+        Some(p) => s.com_copias(p),
+        None => s,
+    });
     let servico = match servico {
         Ok(s) => Arc::new(s),
         Err(e) => {
@@ -72,6 +76,8 @@ fn main() {
             comandos::mudar_ritmo,
             comandos::apagar_job,
             comandos::abrir_relatorio,
+            comandos::abrir_pasta,
+            comandos::copiar_relatorios,
             comandos::escolher_pastas,
             comandos::pausar,
             comandos::ajustar,
@@ -138,6 +144,12 @@ pub fn mostrar(app: &AppHandle) {
     });
 }
 
+/// `Downloads\Sentinela`, onde quer que o usuário tenha posto a pasta Downloads.
+pub fn pasta_dos_relatorios() -> Option<PathBuf> {
+    let downloads = dirs::download_dir().or_else(|| Some(dirs::home_dir()?.join("Downloads")))?;
+    Some(downloads.join("Sentinela"))
+}
+
 /// O `sentinela` que veio no mesmo pacote.
 pub fn programa() -> Option<PathBuf> {
     let nome = if cfg!(windows) { "sentinela.exe" } else { "sentinela" };
@@ -171,6 +183,10 @@ fn preparar(app: &AppHandle, servico: &Servico) {
 
 /// As threads: o relógio, quem roda os jobs e quem avisa a tela.
 fn trabalhar(app: &AppHandle, servico: Arc<Servico>, mudou: Arc<AtomicBool>) {
+    std::thread::spawn({
+        let servico = servico.clone();
+        move || servico.copiar_pendentes()
+    });
     std::thread::spawn({
         let servico = servico.clone();
         move || loop {

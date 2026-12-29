@@ -12,11 +12,12 @@
   const local = location.protocol === "file:";
   const acoes = {
     pagina: true,
-    dele: (projeto) => (local ? `file://${endereco(projeto.relatorio)}` : null),
+    // Na cópia de Downloads, o de cada projeto está ao lado e o caminho é relativo.
+    dele: ({ relatorio }) => (!local ? null : /^([A-Za-z]:)?\//.test(relatorio) ? `file://${endereco(relatorio)}` : relatorio.split("/").map(encodeURIComponent).join("/")),
     vizinho: (pasta) => (emCasa ? `../${encodeURIComponent(pasta)}/relatorio.html` : null),
     link: (texto, url) => h("a", { href: url, target: "_blank", rel: "noreferrer" }, texto),
     codigo: (arquivo, linha, texto, classe = "botao secundario pequeno", projeto = undefined) => {
-      const raiz = projeto ? local && endereco(projeto.raiz) : emCasa && repositorio;
+      const raiz = projeto ? local && projeto.raiz !== "" && endereco(projeto.raiz) : emCasa && repositorio;
       return raiz !== false && h("a", { class: classe, href: `vscode://file${raiz}/${arquivo.split("/").map(encodeURIComponent).join("/")}:${linha}` }, texto);
     },
   };

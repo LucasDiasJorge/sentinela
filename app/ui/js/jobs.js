@@ -84,6 +84,9 @@ async function retomar(id) {
   await pedir("retomar", { id });
 }
 
+/** As cópias em Downloads, se estiverem ligadas. */
+const botaoDaPasta = (id) => estado.config.copiar_relatorios && botao(t("abrir_pasta"), () => pedir("abrir_pasta", { id }));
+
 /** Os fatos que um job e um lote têm em comum. */
 const fatosDo = (j) => [
   quando(j.inicio ?? j.criado), duracao(j), t(j.agendado ? "pelo_relogio" : "pelo_botao"),
@@ -109,6 +112,7 @@ function telaDoLote() {
       [botao(`← ${t("jobs")}`, () => irPara("jobs"), "fantasma"),
         !ativo(l) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: l.id })) irPara("jobs", undefined, true); }, "fantasma excluir")],
       [!ativo(l) && l.faltam > 0 && botao(l.faltam === 1 ? t("falta1") : t("faltam_n", { n: l.faltam }), () => retomar(l.id), "secundario"),
+        jobs.some((j) => j.estado === "concluido") && botaoDaPasta(l.id),
         jobs.some((j) => j.relatorio) && botao(t("abrir"), () => pedir("abrir_relatorio", { id: l.id }), "primario")]),
   ];
 }
@@ -136,6 +140,7 @@ function telaDoJob() {
       [j.lote ? botao(`← ${j.nome}`, () => irPara("lote", j.lote), "fantasma") : botao(`← ${t("jobs")}`, () => irPara("jobs"), "fantasma"),
         !ativo(j) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: j.id })) irPara(j.lote ? "lote" : "jobs", j.lote || undefined, true); }, "fantasma excluir")],
       [!ativo(j) && j.estado !== "concluido" && botao(t("de_novo"), () => retomar(j.id), "secundario"),
+        j.relatorio && j.estado === "concluido" && botaoDaPasta(j.id),
         j.relatorio && j.estado === "concluido" && botao(t("abrir"), () => pedir("abrir_relatorio", { id: j.id }), "primario")]),
   ];
 }

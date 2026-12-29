@@ -39,6 +39,10 @@ const TEXTOS: &[(&str, [&str; 3])] = &[
         "titulo",
         ["Relatório de segurança", "Security report", "Informe de seguridad"],
     ),
+    (
+        "relatorio_geral",
+        ["Relatório geral", "Overall report", "Informe general"],
+    ),
     ("alvo", ["Alvo", "Target", "Objetivo"]),
     (
         "tudo",

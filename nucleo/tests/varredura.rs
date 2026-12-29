@@ -138,6 +138,80 @@ fn cada_area_recebe_os_especialistas_do_que_existe_nela() {
     assert!(c[0].contains("# Injeção e entrada hostil") && !c[0].contains("# Navegador e interface web"));
 }
 
+#[test]
+fn cada_relatorio_ganha_uma_copia_arrumada_por_agendamento_e_data() {
+    let projetos: Vec<_> = (0..2).map(|_| projeto()).collect();
+    let (d, baixados) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let raiz = baixados.path().join("Sentinela");
+    let abrir = || {
+        let s = Servico::abrir(d.path().into(), Box::new(kernel), Box::new(SemRede), Box::new(|| {})).unwrap();
+        Arc::new(s.com_copias(raiz.clone()))
+    };
+    let s = abrir();
+    s.mudar_config(|c| {
+        c.idioma = "pt-BR".into();
+        Ok(())
+    })
+    .unwrap();
+    let mut a = agenda(projetos[0].path());
+    a.nome = "NF-e: diária".into();
+    a.outras = vec![projetos[1].path().into()];
+    let id = s.salvar_agenda(a).unwrap().agendas[0].id.clone();
+    s.rodar_agora(&id).unwrap();
+    s.trabalhar().unwrap();
+    s.trabalhar().unwrap();
+
+    let jobs = s.lote(&s.jobs()[0].lote);
+    let pasta = jobs[0].copia.clone().unwrap();
+    assert_eq!(jobs[1].copia.as_ref(), Some(&pasta), "o lote divide uma pasta");
+    let data = jobs[0].criado.format("%Y-%m-%d %Hh%M").to_string();
+    assert_eq!(pasta, raiz.join("NF-e- diária").join(data));
+    let geral = std::fs::read_to_string(pasta.join("Relatório geral.html")).unwrap();
+    for j in &jobs {
+        let nome = format!("{}.html", j.projeto().trim_start_matches('.'));
+        assert!(pasta.join("Projetos").join(&nome).is_file());
+        // O link leva à cópia ao lado, e nada diz onde o repositório fica.
+        assert!(geral.contains(&format!("\"relatorio\":\"Projetos/{nome}\"")));
+        assert!(!geral.contains(&j.tarefa.pasta.display().to_string()));
+    }
+
+    // Outra execução no mesmo minuto não escreve por cima da primeira.
+    s.rodar_agora(&id).unwrap();
+    s.trabalhar().unwrap();
+    assert_ne!(s.jobs()[1].copia.as_ref(), Some(&pasta));
+    s.trabalhar().unwrap();
+
+    // O que o usuário apagou não volta sozinho, mas o botão refaz.
+    std::fs::remove_dir_all(&pasta).unwrap();
+    let s = abrir();
+    assert_eq!(s.copiar_pendentes(), 0);
+    assert!(!pasta.exists());
+    assert_eq!(s.pasta_das_copias(&jobs[0].lote).unwrap(), pasta);
+    assert!(pasta.join("Relatório geral.html").is_file() && pasta.join("Projetos").is_dir());
+
+    // Desligado não copia. Ao religar, o que ficou para trás é copiado.
+    let ligar = |v| {
+        s.mudar_config(|c| {
+            c.copiar_relatorios = v;
+            Ok(())
+        })
+        .unwrap()
+    };
+    ligar(false);
+    s.rodar_agora(&id).unwrap();
+    s.trabalhar().unwrap();
+    s.trabalhar().unwrap();
+    assert!(s.jobs()[0].copia.is_none() && s.copiar_pendentes() == 0);
+    ligar(true);
+    assert_eq!(s.copiar_pendentes(), 1, "um lote");
+    assert!(s.jobs()[0]
+        .copia
+        .as_ref()
+        .unwrap()
+        .join("Relatório geral.html")
+        .is_file());
+}
+
 /// Responde como cada papel responderia.
 fn modelo(p: &Pedido, _: &Contexto) -> Resultado<Resposta> {
     assert_eq!(p.ferramentas, ["Read", "Glob", "Grep"]);

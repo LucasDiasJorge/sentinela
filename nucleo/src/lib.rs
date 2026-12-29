@@ -11,6 +11,7 @@ pub mod agenda;
 pub mod andamento;
 pub mod atualizacao;
 pub mod comparacao;
+pub mod copias;
 pub mod dependencias;
 pub mod erro;
 pub mod especialistas;

@@ -3417,9 +3417,10 @@ dependencies = [
 
 [[package]]
 name = "sentinela-app"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "chrono",
+ "dirs 6.0.0",
  "keyring",
  "sentinela-nucleo",
  "serde",
@@ -3435,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "sentinela-cli"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "clap",
  "sentinela-nucleo",
@@ -3444,7 +3445,7 @@ dependencies = [
 
 [[package]]
 name = "sentinela-nucleo"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

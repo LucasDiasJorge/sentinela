@@ -27,6 +27,8 @@ keyring = { version = "3.6", default-features = false, features = ["windows-nati
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+# Onde fica a pasta Downloads.
+dirs = "6"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

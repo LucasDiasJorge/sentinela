@@ -269,6 +269,8 @@ pub struct Config {
     pub aparencia: Aparencia,
     /// Instala a versão nova sem perguntar, quando ninguém está usando.
     pub atualizar_sozinho: bool,
+    /// Guarda uma cópia de cada relatório em Downloads.
+    pub copiar_relatorios: bool,
     /// Já perguntamos/instalamos os comandos do Copilot uma vez.
     pub apresentado: bool,
     pub agendas: Vec<Agenda>,
@@ -318,6 +320,7 @@ impl Default for Config {
             ritmo: Ritmo::default(),
             aparencia: Aparencia::default(),
             atualizar_sozinho: true,
+            copiar_relatorios: true,
             apresentado: false,
             agendas: vec![],
         }

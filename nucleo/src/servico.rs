@@ -1,7 +1,7 @@
 //! O agendador: relógio, fila de um por vez e histórico. O app só mostra.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Local};
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::agenda::{Agenda, Avisar, Config, Tarefa};
 use crate::andamento::{Andamento, Recado};
 use crate::comparacao::Resumo;
+use crate::copias::Copias;
 use crate::dependencias::Fonte;
 use crate::erro::{regra, Resultado};
 use crate::idioma;
@@ -57,6 +58,9 @@ pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub andamento: Option<Andamento>,
     pub relatorio: Option<PathBuf>,
+    /// A pasta de Downloads com a cópia do relatório.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copia: Option<PathBuf>,
     pub log: Vec<String>,
 }
 
@@ -74,7 +78,7 @@ pub struct Aviso {
 }
 
 impl Job {
-    fn ativo(&self) -> bool {
+    pub(crate) fn ativo(&self) -> bool {
         matches!(self.estado, Estado::Fila | Estado::Rodando)
     }
 
@@ -114,6 +118,8 @@ pub struct Servico {
     vagas: Arc<Vagas>,
     fabrica: Box<Fabrica>,
     fonte: Box<dyn Fonte + Send>,
+    /// Onde ficam as cópias dos relatórios. Sem isto, não há cópia.
+    pub(crate) copias: Option<Copias>,
     /// Chamado quando algo muda: a tela se atualiza.
     ao_mudar: Box<dyn Fn() + Send + Sync>,
 }
@@ -141,6 +147,7 @@ impl Servico {
             dados,
             fabrica,
             fonte,
+            copias: None,
             ao_mudar,
             dentro: Mutex::new(Dentro {
                 config,
@@ -158,6 +165,21 @@ impl Servico {
         }
         s.dentro.lock().unwrap().jobs = jobs;
         Ok(s)
+    }
+
+    /// Passa a guardar uma cópia de cada relatório em `raiz`.
+    pub fn com_copias(mut self, raiz: PathBuf) -> Self {
+        self.copias = Some(Copias::em(raiz));
+        self
+    }
+
+    pub(crate) fn guardar_copia(&self, id: &str, pasta: &Path) -> Resultado<()> {
+        let mut d = self.dentro.lock().unwrap();
+        let Some(j) = d.jobs.iter_mut().find(|j| j.id == id) else {
+            return Ok(());
+        };
+        j.copia = Some(pasta.into());
+        self.gravar_job(j)
     }
 
     pub fn config(&self) -> Config {
@@ -281,6 +303,7 @@ impl Servico {
                 gasto: Gasto::default(),
                 andamento: None,
                 relatorio: None,
+                copia: None,
                 log: vec![],
             })
             .collect();
@@ -516,6 +539,18 @@ impl Servico {
             let ultimo = j.lote.is_empty() || !d.jobs.iter().any(|x| x.lote == j.lote && x.ativo());
             (j, ultimo)
         };
+        // Antes de avisar a tela: quem clica na notificação já encontra a cópia.
+        if self.copias.is_some() && self.config().copiar_relatorios {
+            let deu = match pronto.estado {
+                Estado::Concluido => self.copiar(&pronto.id).map(drop),
+                // Quem fecha o lote pode não ter terminado bem: o geral ainda é dele.
+                _ if ultimo && !pronto.lote.is_empty() => self.copiar(&pronto.id).map(drop),
+                _ => Ok(()),
+            };
+            if let Err(e) = deu {
+                self.registrar(&pronto.id, &format!("Não consegui copiar o relatório: {e}"));
+            }
+        }
         (self.ao_mudar)();
         Some(self.aviso(pronto, ultimo))
     }
