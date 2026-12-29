@@ -130,8 +130,6 @@ const montarRelatorio = (() => {
     if (e.key === "/") {
       e.preventDefault();
       relatorio.querySelector("input[type=search]").focus();
-    } else if (relatorio.classList.contains("pagina-inteira") && ["ArrowDown", "ArrowUp", "j", "k"].includes(e.key)) {
-      if (relatorio.andar(e.key === "ArrowDown" || e.key === "j" ? 1 : -1)) e.preventDefault();
     }
   });
 
@@ -353,19 +351,6 @@ const montarRelatorio = (() => {
         h("h2", {}, realcar(atual.titulo, palavras)), h("div", { class: "meta" }, atual.doProjeto && h("strong", {}, realcar(atual.doProjeto, palavras)), passo(lugar(atual), atual))), corpo(atual));
       partes.painel.scrollTop = 0;
     }
-    /** Vai para o próximo item ou o anterior. Devolve se havia para onde ir. */
-    function andar(passos) {
-      if (!ladoALado) return false;
-      const linhas = [...partes.itens.querySelectorAll(".linha-item")];
-      const i = linhas.findIndex((l) => l.dataset.chave === atual?.chave);
-      const l = linhas[Math.min(Math.max(i + passos, 0), linhas.length - 1)];
-      if (!l) return false;
-      escolher(itens.find((x) => x.chave === l.dataset.chave));
-      l.focus({ preventScroll: true });
-      l.scrollIntoView({ block: "nearest" });
-      return true;
-    }
-
     // ---------- os filtros no endereço: recarregar ou mandar o link mantém a vista ----------
     function guardar() {
       if (!acoes.pagina) return;
@@ -407,7 +392,6 @@ const montarRelatorio = (() => {
 
     // ---------- a tela ----------
     const partes = Object.fromEntries(["abas", "graus", "filtros", "contagem", "itens", "painel"].map((n) => [n, h("div", { class: `r-${n}` })]));
-    partes.painel.tabIndex = -1;
     const procurar = h("input", {
       type: "search", placeholder: t("procurar_ex"), "aria-label": t("procurar"), spellcheck: "false", autocomplete: "off",
       oninput: (e) => mudar({ busca: e.target.value }),
@@ -499,7 +483,6 @@ const montarRelatorio = (() => {
         ? montarPanorama({ dados, t, data, itens: abertosAgora, pacotes, comAlvo, graus: partes.graus, vizinho: acoes.vizinho, dele: acoes.dele, filtrar: (novo) => { procurar.value = novo.busca ?? ""; mudar({ ...PADRAO, ...novo }); } })
         : [partes.abas, partes.graus],
       acoes.pagina && partes.abas, barra, partes.lado, cobertura());
-    raiz.andar = andar;
     // Com espaço para as duas colunas, a leitura é lado a lado.
     const medir = () => { ladoALado = (raiz.clientWidth || (acoes.pagina ? innerWidth - 80 : 0)) >= 1000 && !imprimindo; };
     new ResizeObserver(() => { const antes = ladoALado; medir(); if (ladoALado !== antes) desenhar(); }).observe(raiz);

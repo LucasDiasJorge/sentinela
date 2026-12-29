@@ -296,27 +296,102 @@ fieldset:disabled {
   font-variant-numeric: tabular-nums;
 }
 
-/* A linha escolhida pelas setas. */
-.tabela tr.abre:has(.titulo:focus-visible) {
-  background: var(--superficie-2);
-  box-shadow: inset 3px 0 0 var(--destaque);
+/* Voltar e avançar. */
+.navegar {
+  display: flex;
+  margin-left: calc(-1 * var(--e2));
 }
 
-.tabela .titulo:focus-visible {
-  outline: none;
+.navegar .icone-botao {
+  width: 30px;
+  height: 30px;
+  color: var(--texto-2);
 }
 
-.item > summary:focus-visible {
-  outline-offset: -2px;
+.navegar .icone-botao:disabled {
+  background: none;
+  color: var(--texto-3);
+  opacity: 0.45;
+  cursor: default;
 }
 
-/* O rodapé fixo e a barra de busca não cobrem o que as setas trazem para a vista. */
-.conteudo {
-  scroll-padding: 16px 0 90px;
+/* Quanto da análise já foi feito. */
+.progresso {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.conteudo .item > summary {
-  scroll-margin-top: var(--barra, 0);
+.progresso-texto {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--e3);
+  font-size: var(--tamanho-p);
+  color: var(--texto-2);
+}
+
+.progresso-texto strong {
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
+
+.trilho {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--superficie-3);
+  overflow: hidden;
+}
+
+.trilho .cheia {
+  display: block;
+  position: relative;
+  height: 100%;
+  min-width: 8px;
+  border-radius: 4px;
+  background: var(--destaque);
+  overflow: hidden;
+}
+
+/* Um agente pode levar minutos: o brilho mostra que continua trabalhando. */
+.trilho .cheia::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--superficie), transparent);
+  opacity: 0.45;
+  animation: brilho 2.2s linear var(--desde, 0s) infinite;
+}
+
+@keyframes brilho {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trilho .cheia::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+.progresso.mini {
+  gap: 4px;
+}
+
+.progresso.mini .trilho,
+.progresso.mini .cheia {
+  height: 4px;
+  min-width: 4px;
+}
+
+.tabela .cartao-topo > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.tabela .progresso {
+  margin-top: 6px;
+  max-width: 340px;
 }
 
 .conteudo .r-painel {

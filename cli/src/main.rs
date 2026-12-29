@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use clap::{Args, Parser, Subcommand};
 use sentinela_nucleo::agenda::{pasta_dos_dados, Config, Motor, Provedor, Tarefa};
+use sentinela_nucleo::andamento::Recado;
 use sentinela_nucleo::comparacao::{aceitar, Item, Produto};
 use sentinela_nucleo::dependencias::{consultar, Osv};
 use sentinela_nucleo::especialistas::Indicios;
@@ -498,8 +499,10 @@ fn scan(v: Varredura) -> Resultado<ExitCode> {
             pasta: pasta.clone(),
             ..modelo.clone()
         };
-        let feito = varrer(&tarefa, &idioma, &kernel_padrao, &Osv::novo(), &controle, vez, &|l| {
-            eprintln!("· {prefixo}{l}")
+        let feito = varrer(&tarefa, &idioma, &kernel_padrao, &Osv::novo(), &controle, vez, &|r| {
+            if let Recado::Linha(l) = r {
+                eprintln!("· {prefixo}{l}")
+            }
         });
         let _tela = tela.lock().unwrap();
         if varios {

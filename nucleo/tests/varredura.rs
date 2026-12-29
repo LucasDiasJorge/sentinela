@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{Duration, Local};
 use semantic_kernel_rs::prelude::*;
 use sentinela_nucleo::agenda::{Agenda, Tarefa};
+use sentinela_nucleo::andamento::{Etapa, Recado};
 use sentinela_nucleo::comparacao::aceitar;
 use sentinela_nucleo::dependencias::Fonte;
 use sentinela_nucleo::execucao::Nivel;
@@ -282,6 +283,35 @@ fn provedor_que_nao_responde_e_falha_e_nao_relatorio_vazio() {
     assert!(r.err().unwrap().to_string().contains("sem login"));
 }
 
+#[test]
+fn a_barra_so_anda_para_a_frente_e_conta_o_que_terminou() {
+    let p = projeto();
+    let vistos = Mutex::new(vec![]);
+    varrer(
+        &Tarefa::nova(p.path().into()),
+        "pt",
+        &kernel,
+        &SemRede,
+        &Controle::novo(),
+        &Vagas::novas(3).vez(),
+        &|r| {
+            if let Recado::Andamento(a) = r {
+                vistos.lock().unwrap().push(a);
+            }
+        },
+    )
+    .unwrap();
+    let vistos = vistos.into_inner().unwrap();
+    assert!(vistos.windows(2).all(|v| v[0].parte <= v[1].parte), "{vistos:?}");
+    let fim = |e: Etapa| {
+        let a = vistos.iter().rfind(|a| a.etapa == e).unwrap();
+        (a.feitos, a.total)
+    };
+    assert_eq!(fim(Etapa::Procurando), (1, 1));
+    assert_eq!(fim(Etapa::Contestando), (3, 3), "um achado, três ângulos");
+    assert!(vistos.last().unwrap().parte < 1.0);
+}
+
 fn servico(dados: &Path) -> Arc<Servico> {
     Arc::new(Servico::abrir(dados.into(), Box::new(kernel), Box::new(SemRede), Box::new(|| {})).unwrap())
 }
@@ -468,6 +498,8 @@ fn roda_varios_ao_mesmo_tempo_ate_o_limite_e_retoma_so_o_que_faltou() {
         trabalhadores.into_iter().map(|t| t.join().unwrap()).sum()
     });
     assert_eq!(avisos, 1, "um aviso pelo lote");
+    assert!(s.jobs().iter().all(|j| j.andamento.is_none()));
+    assert_eq!(Servico::progresso(&s.lote(&lote)), 1.0);
     assert!(s.lote(&lote).iter().all(|j| j.estado == Estado::Concluido));
     let (distintos, agentes) = {
         let u = em_uso.lock().unwrap();
@@ -490,6 +522,7 @@ fn roda_varios_ao_mesmo_tempo_ate_o_limite_e_retoma_so_o_que_faltou() {
     assert!(s.retomar(&lote).is_err(), "já voltou para a fila");
     let jobs = s.lote(&lote);
     assert_eq!(jobs[0].estado, Estado::Concluido);
+    assert_eq!(Servico::progresso(&jobs), 0.25, "o que já terminou conta");
     assert!(jobs[1..]
         .iter()
         .all(|j| j.estado == Estado::Fila && j.tarefa.nivel == Nivel::Quick));

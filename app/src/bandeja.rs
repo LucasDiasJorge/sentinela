@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use chrono::Local;
-use sentinela_nucleo::servico::{Estado, Servico};
+use sentinela_nucleo::servico::{Estado, Job, Servico};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
@@ -111,6 +111,16 @@ pub fn atualizar(app: &AppHandle) {
     let t = |c| texto(c, &idioma);
     let mut rodando = servico.jobs();
     rodando.retain(|j| j.estado == Estado::Rodando);
+    let parte = |j: &Job| {
+        let juntos = servico.lote(&j.lote);
+        let jobs = if juntos.is_empty() {
+            std::slice::from_ref(j)
+        } else {
+            &juntos
+        };
+        // Para baixo: 100% só quando acabou.
+        (Servico::progresso(jobs) * 100.0) as u32
+    };
     let agora = Local::now();
     let proxima = config
         .agendas
@@ -119,9 +129,16 @@ pub fn atualizar(app: &AppHandle) {
         .filter_map(|a| a.proxima(agora))
         .min();
     let situacao = match (&rodando[..], config.pausado, proxima) {
-        ([j], _, _) if j.lote.is_empty() => format!("{}: {}", t("rodando"), j.nome),
-        ([j], _, _) => format!("{}: {} ({})", t("rodando"), j.nome, j.projeto()),
-        ([j, ..], _, _) => format!("{}: {} ({} {})", t("rodando"), j.nome, rodando.len(), t("projetos")),
+        ([j], _, _) if j.lote.is_empty() => format!("{}: {}, {}%", t("rodando"), j.nome, parte(j)),
+        ([j], _, _) => format!("{}: {} ({}), {}%", t("rodando"), j.nome, j.projeto(), parte(j)),
+        ([j, ..], _, _) => format!(
+            "{}: {} ({} {}), {}%",
+            t("rodando"),
+            j.nome,
+            rodando.len(),
+            t("projetos"),
+            parte(j)
+        ),
         (_, true, _) => t("pausada").into(),
         (_, _, Some(p)) => format!("{}: {}", t("proxima"), p.format("%d/%m %H:%M")),
         _ => String::new(),

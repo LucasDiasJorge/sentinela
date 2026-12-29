@@ -9,6 +9,7 @@ use semantic_kernel_rs::Controle;
 use serde::{Deserialize, Serialize};
 
 use crate::agenda::{Agenda, Avisar, Config, Tarefa};
+use crate::andamento::{Andamento, Recado};
 use crate::comparacao::Resumo;
 use crate::dependencias::Fonte;
 use crate::erro::{regra, Resultado};
@@ -52,6 +53,9 @@ pub struct Job {
     pub erro: Option<String>,
     pub resumo: Option<Resumo>,
     pub gasto: Gasto,
+    /// Só enquanto roda.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub andamento: Option<Andamento>,
     pub relatorio: Option<PathBuf>,
     pub log: Vec<String>,
 }
@@ -77,6 +81,14 @@ impl Job {
     /// `id` é o do job ou o do lote dele.
     fn e(&self, id: &str) -> bool {
         self.id == id || (!self.lote.is_empty() && self.lote == id)
+    }
+
+    /// De 0 a 1. O que acabou, bem ou mal, não tem mais o que andar.
+    fn parte(&self) -> f64 {
+        match (self.ativo(), self.andamento) {
+            (false, _) => 1.0,
+            (true, a) => a.map_or(0.0, |a| a.parte),
+        }
     }
 
     pub fn projeto(&self) -> String {
@@ -267,6 +279,7 @@ impl Servico {
                 erro: None,
                 resumo: None,
                 gasto: Gasto::default(),
+                andamento: None,
                 relatorio: None,
                 log: vec![],
             })
@@ -452,6 +465,7 @@ impl Servico {
             let j = d.jobs.iter_mut().find(|j| j.id == id)?;
             j.estado = Estado::Rodando;
             j.inicio = Some(Local::now());
+            j.andamento = None;
             let _ = self.gravar_job(j);
             let job = j.clone();
             d.atuais.push((id, controle.clone(), vez.clone()));
@@ -461,7 +475,10 @@ impl Servico {
 
         // Um pânico numa varredura não pode derrubar o agendador.
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let avisar = |l: &str| self.registrar(&job.id, l);
+            let contar = |r: Recado| match r {
+                Recado::Linha(l) => self.registrar(&job.id, l),
+                Recado::Andamento(a) => self.andou(&job.id, a),
+            };
             varrer(
                 &job.tarefa,
                 &self.idioma(),
@@ -469,7 +486,7 @@ impl Servico {
                 self.fonte.as_ref(),
                 &controle,
                 &vez,
-                &avisar,
+                &contar,
             )
         }))
         .unwrap_or_else(|_| Err(regra!("erro interno na varredura")));
@@ -479,6 +496,7 @@ impl Servico {
             d.atuais.retain(|(id, ..)| *id != job.id);
             let j = d.jobs.iter_mut().find(|j| j.id == job.id)?;
             j.fim = Some(Local::now());
+            j.andamento = None;
             match r {
                 Ok(s) => {
                     j.estado = Estado::Concluido;
@@ -524,6 +542,18 @@ impl Servico {
             resumo,
             falharam,
         }
+    }
+
+    /// Quanto dos jobs dados já foi feito, de 0 a 1: cada projeto vale o mesmo.
+    pub fn progresso(jobs: &[Job]) -> f64 {
+        jobs.iter().map(Job::parte).sum::<f64>() / jobs.len().max(1) as f64
+    }
+
+    fn andou(&self, id: &str, a: Andamento) {
+        if let Some(j) = self.dentro.lock().unwrap().jobs.iter_mut().find(|j| j.id == id) {
+            j.andamento = Some(a);
+        }
+        (self.ao_mudar)();
     }
 
     fn registrar(&self, id: &str, linha: &str) {

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::achados::{julgar, preparar, Achado, Candidato};
 use crate::agenda::{Provedor, Tarefa};
+use crate::andamento::{Andamento, Etapa, Recado};
 use crate::comparacao::{comparar, reaproveitavel, Cobertura, Examinado, Fora, Produto};
 use crate::dependencias::{self, Fonte};
 use crate::erro::{Erro, Resultado};
@@ -155,9 +156,11 @@ pub fn varrer(
     fonte: &dyn Fonte,
     controle: &Controle,
     vez: &Vez,
-    avisar: &(dyn Fn(&str) + Sync),
+    contar: &(dyn Fn(Recado) + Sync),
 ) -> Resultado<Saida> {
     tarefa.conferir()?;
+    let avisar = &|linha: &str| contar(Recado::Linha(linha));
+    let andar = &|etapa, feitos, total| contar(Recado::Andamento(Andamento::novo(etapa, feitos, total, tarefa.ia)));
     let repo = Repo::achar(&tarefa.pasta)?;
     let escopo = repo.escopo(&tarefa.pasta)?;
     let base = (!tarefa.base.is_empty()).then_some(tarefa.base.as_str());
@@ -170,6 +173,7 @@ pub fn varrer(
         tarefa.segredos,
         tarefa.dependencias.then_some(fonte),
         avisar,
+        andar,
     )?;
     if tarefa.dependencias && !p.fez.dependencias && !tarefa.ia && !tarefa.segredos {
         // Era só isso que havia para fazer.
@@ -212,6 +216,7 @@ pub fn varrer(
             vez,
             relogio: Relogio::default(),
             avisar,
+            andar,
         };
         equipe.trabalhar(&pasta, &mut p)?;
         p.fez.ia = true;
@@ -232,8 +237,11 @@ fn regras_fixas(
     com_segredos: bool,
     fonte: Option<&dyn Fonte>,
     avisar: &(dyn Fn(&str) + Sync),
+    andar: &Andar<'_>,
 ) -> Resultado<()> {
     let e = &p.execucao;
+    let total = usize::from(com_segredos) + usize::from(fonte.is_some());
+    andar(Etapa::Conferindo, 0, total);
     if com_segredos {
         avisar("Segredos nos arquivos");
         p.segredos = segredos::nos_arquivos(repo, &e.escopo);
@@ -246,6 +254,7 @@ fn regras_fixas(
         }
         p.fez.segredos = true;
         avisar(&format!("{} segredo(s)", p.segredos.len()));
+        andar(Etapa::Conferindo, 1, total);
     }
     if let Some(fonte) = fonte {
         avisar("Dependências no OSV");
@@ -261,6 +270,7 @@ fn regras_fixas(
                 p.cobertura.limites.push(e.to_string());
             }
         }
+        andar(Etapa::Conferindo, total, total);
     }
     Ok(())
 }
@@ -285,7 +295,7 @@ pub fn fechar_na_pasta(
     p.sem_ancora = ler_json(&pasta.join("sem-ancora.json"))?;
     p.cobertura = ler_json(&pasta.join("cobertura.json"))?;
     p.fez.ia = true;
-    regras_fixas(repo, &mut p, com_segredos, fonte, avisar)?;
+    regras_fixas(repo, &mut p, com_segredos, fonte, avisar, &|_, _, _| {})?;
     comparar(&mut p, repo)?;
     let relatorio = relatorio::gravar_tudo(&p, repo, pasta)?;
     Ok(Saida {
@@ -304,7 +314,11 @@ struct Equipe<'a> {
     vez: &'a Vez,
     relogio: Relogio,
     avisar: &'a (dyn Fn(&str) + Sync),
+    andar: &'a Andar<'a>,
 }
+
+/// Conta a etapa, quantos terminaram nela e de quantos.
+type Andar<'a> = dyn Fn(Etapa, usize, usize) + Sync + 'a;
 
 impl Equipe<'_> {
     fn trabalhar(&self, pasta: &Path, p: &mut Produto) -> Resultado<()> {
@@ -337,7 +351,7 @@ impl Equipe<'_> {
                 quem.chunks(por_vez).map(|q| (a, q.to_vec())).collect::<Vec<_>>()
             })
             .collect();
-        let (respostas, falhas) = self.todos(&pedidos, |(area, quem)| {
+        let (respostas, falhas) = self.todos(Etapa::Procurando, &pedidos, |(area, quem)| {
             let nomes: Vec<_> = quem.iter().map(|q| q.nome(self.idioma)).collect();
             self.pedir::<Caca>(
                 Papel::Cacador(quem),
@@ -393,7 +407,7 @@ impl Equipe<'_> {
             .chunks(POR_LOTE)
             .flat_map(|l| Angulo::TODOS.map(|a| (a, l)))
             .collect();
-        let (respostas, falhas) = self.todos(&lotes, |(angulo, lote)| {
+        let (respostas, falhas) = self.todos(Etapa::Contestando, &lotes, |(angulo, lote)| {
             let assuntos: Vec<&'static Especialista> = {
                 let mut ids: Vec<&str> = lote.iter().map(|a| a.dados.especialista.as_str()).collect();
                 ids.sort();
@@ -484,6 +498,7 @@ impl Equipe<'_> {
             e.nivel.areas(),
             self.contexto()
         );
+        (self.andar)(Etapa::Mapeando, 0, 1);
         match self.pedir::<Mapa>(Papel::Mapeador, "Mapeando o repositório", &mensagem) {
             Ok(mut m) if !m.areas.is_empty() => {
                 if m.areas.len() > e.nivel.areas() {
@@ -616,11 +631,22 @@ impl Equipe<'_> {
     #[allow(clippy::type_complexity)]
     fn todos<I: Sync, R: Send>(
         &self,
+        etapa: Etapa,
         itens: &[I],
         f: impl Fn(&I) -> Resultado<R> + Sync,
     ) -> Resultado<(Vec<Option<R>>, Vec<(usize, Erro)>)> {
         let mut falhas = vec![];
         let mut saida = vec![];
+        let feitos = Mutex::new(0);
+        (self.andar)(etapa, 0, itens.len());
+        let f = |item: &I| {
+            let r = f(item);
+            // Contado com a trava: a barra não anda para trás.
+            let mut n = feitos.lock().unwrap();
+            *n += 1;
+            (self.andar)(etapa, *n, itens.len());
+            r
+        };
         for (i, r) in em_paralelo(itens, MAXIMO_DE_AGENTES, f).into_iter().enumerate() {
             match r {
                 Ok(v) => saida.push(Some(v)),

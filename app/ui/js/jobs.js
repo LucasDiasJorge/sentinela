@@ -18,6 +18,7 @@ function somar(jobs) {
     faltam: jobs.filter((j) => !ativo(j) && j.estado !== "concluido").length,
     estado: jobs.some(ativo) ? (rodam.length || prontos.length ? "rodando" : "fila") : ["falhou", "interrompido", "parado"].find((e) => algum(e) && !prontos.length) ?? "concluido",
     falharam: jobs.filter((j) => j.estado === "falhou").length,
+    parte: jobs.reduce((n, j) => n + parteDo(j), 0) / jobs.length,
     acabaram: jobs.filter((j) => !ativo(j)).length,
     inicio: jobs.map((j) => j.inicio).filter(Boolean).sort()[0] ?? null,
     fim: jobs.some(ativo) ? null : jobs.map((j) => j.fim).filter(Boolean).sort().pop() ?? null,
@@ -51,10 +52,10 @@ function telaDeJobs() {
   }
   return pagina(t("jobs"), t("jobs_sub"), tabelaDeJobs(t("job"), linhas));
 }
-const tabelaDeJobs = (coluna, linhas) => [h("div", { class: "tabela-envoltorio" }, h("table", { class: "tabela" },
+const tabelaDeJobs = (coluna, linhas) => h("div", { class: "tabela-envoltorio" }, h("table", { class: "tabela" },
   h("thead", {}, h("tr", {}, h("th", {}, t("hora")), h("th", {}, coluna),
     GRAUS.map((g) => h("th", { class: "numero" }, t(g))), h("th", { class: "direita" }, t("duracao")))),
-  h("tbody", {}, linhas))), h("p", { class: "pequeno-texto" }, t("teclas_lista"))];
+  h("tbody", {}, linhas)));
 
 /** `projeto`: dentro de um lote, o nome é o do projeto, e não o do agendamento. */
 function linhaDoJob(j, projeto = "") {
@@ -68,7 +69,8 @@ function linhaDoJob(j, projeto = "") {
     h("td", {}, h("div", { class: "cartao-topo" },
       h("div", {},
         h("button", { type: "button", class: "titulo", "data-id": j.id, onclick: (e) => { e.stopPropagation(); abrir(); } }, projeto || j.nome),
-        h("span", { class: "pequeno-texto quebra" }, sub)),
+        h("span", { class: "pequeno-texto quebra" }, sub),
+        j.estado === "rodando" && barraDeProgresso(j.jobs ? t("progresso_geral") : etapaDo(j), j.jobs ? j.parte : parteDo(j), "mini")),
       h("span", { class: "botoes" }, j.jobs && ativo(j) && j.resumo && seloDoEstado(j), seloDeFalhas(j.falharam), seloDeNovos(j.resumo?.novos)))),
     j.resumo
       ? GRAUS.map((g) => h("td", { class: "numero" }, j.resumo[g] ? selo(String(j.resumo[g]), TOM[g]) : h("span", { class: "zero" }, "0")))
@@ -96,6 +98,7 @@ function telaDoLote() {
   const corpo = [
     ativo(l) && h("section", { class: "cartao destaque" },
       h("div", { class: "cartao-topo" }, h("h2", {}, `${t(l.estado)}: ${t("n_de_total", { n: l.acabaram, total: jobs.length })}`), botao(t("parar_tudo"), () => pedir("parar", { id: l.id }))),
+      barraDeProgresso(t("progresso_geral"), l.parte),
       h("p", { class: "suave-texto" }, t("reunido_depois")), controleDoRitmo()),
     tabelaDeJobs(t("projetos"), jobs.map((j) => linhaDoJob(j, nomeDaPasta(j.tarefa.pasta)))),
     doJob.relatorio,
@@ -104,7 +107,7 @@ function telaDoLote() {
     pagina(l.nome, h("div", { class: "meta" }, [t("n_projetos", { n: jobs.length }), ...fatosDo(l)].map((f) => h("span", {}, f))), corpo),
     rodape(
       [botao(`← ${t("jobs")}`, () => irPara("jobs"), "fantasma"),
-        !ativo(l) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: l.id })) irPara("jobs"); }, "fantasma excluir")],
+        !ativo(l) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: l.id })) irPara("jobs", undefined, true); }, "fantasma excluir")],
       [!ativo(l) && l.faltam > 0 && botao(l.faltam === 1 ? t("falta1") : t("faltam_n", { n: l.faltam }), () => retomar(l.id), "secundario"),
         jobs.some((j) => j.relatorio) && botao(t("abrir"), () => pedir("abrir_relatorio", { id: l.id }), "primario")]),
   ];
@@ -117,6 +120,8 @@ function telaDoJob() {
   const corpo = [
     ativo(j) && h("section", { class: "cartao destaque" },
       h("div", { class: "cartao-topo" }, h("h2", {}, t(j.estado)), botao(t("parar"), () => pedir("parar", { id: j.id }))),
+      j.estado === "rodando" && barraDeProgresso(etapaDo(j), parteDo(j)),
+      j.estado === "rodando" && j.lote && barraDeProgresso(t("progresso_de", { nome: j.nome }), somar(doLote(j.lote)).parte, "mini"),
       j.log[0] && h("p", { class: "suave-texto quebra" }, j.log[0].slice(9)), controleDoRitmo()),
     j.erro && h("section", { class: "cartao atencao" }, h("h2", {}, t("por_que_falhou")), h("p", { class: "quebra" }, j.erro)),
     !ativo(j) && !r && !j.erro && h("section", { class: "cartao" }, h("p", { class: "suave-texto" }, t(j.estado))),
@@ -129,7 +134,7 @@ function telaDoJob() {
     pagina(j.lote ? nomeDaPasta(j.tarefa.pasta) : j.nome, h("div", { class: "meta" }, h("span", { class: "mono quebra" }, j.tarefa.pasta), fatosDo(j).map((f) => h("span", {}, f))), corpo),
     rodape(
       [j.lote ? botao(`← ${j.nome}`, () => irPara("lote", j.lote), "fantasma") : botao(`← ${t("jobs")}`, () => irPara("jobs"), "fantasma"),
-        !ativo(j) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: j.id })) irPara(j.lote ? "lote" : "jobs", j.lote); }, "fantasma excluir")],
+        !ativo(j) && botao(t("apagar"), async () => { if (await pedir("apagar_job", { id: j.id })) irPara(j.lote ? "lote" : "jobs", j.lote || undefined, true); }, "fantasma excluir")],
       [!ativo(j) && j.estado !== "concluido" && botao(t("de_novo"), () => retomar(j.id), "secundario"),
         j.relatorio && j.estado === "concluido" && botao(t("abrir"), () => pedir("abrir_relatorio", { id: j.id }), "primario")]),
   ];

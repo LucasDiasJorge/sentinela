@@ -472,14 +472,7 @@ const TEXTOS: &[(&str, [&str; 3])] = &[
             "ver detalles técnicos",
         ],
     ),
-    (
-        "teclas",
-        [
-            "setas para navegar, / para pesquisar",
-            "arrows to move, / to search",
-            "flechas para navegar, / para buscar",
-        ],
-    ),
+    ("teclas", ["/ para pesquisar", "/ to search", "/ para buscar"]),
     ("sim", ["sim", "yes", "sí"]),
     ("nao", ["não", "no", "no"]),
     ("n_projetos", ["{n} projetos", "{n} projects", "{n} proyectos"]),

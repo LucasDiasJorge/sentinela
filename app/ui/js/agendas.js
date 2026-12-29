@@ -140,13 +140,14 @@ function telaDaAgenda() {
       rascunho = null;
       await atualizar();
       avisar(t("salvo"));
-      irPara("agendas");
+      await irPara("agendas", undefined, true);
+      esquecerRascunhos(a.id || undefined);
     } catch (motivo) {
       falha.textContent = String(motivo);
     }
   };
   const remover = async () => {
-    if (await confirmar(`${t("remover")}?`, t("remover_certeza"), t("remover")) && await pedir("remover_agenda", { id: a.id })) irPara("agendas");
+    if (await confirmar(`${t("remover")}?`, t("remover_certeza"), t("remover")) && await pedir("remover_agenda", { id: a.id })) irPara("agendas", undefined, true);
   };
 
   return h("form", { onsubmit: salvar, novalidate: true },

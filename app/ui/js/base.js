@@ -31,6 +31,8 @@ const ICONES = {
   visao: ["M5 4.5h14v15H5z", "M8.5 9h7", "M8.5 12.5h7", "M8.5 16h4"],
   ajustes: ["M4 8h9", "M17 8h3", "M15 6a2 2 0 1 0 0 4a2 2 0 1 0 0-4z", "M4 16h3", "M11 16h9", "M9 14a2 2 0 1 0 0 4a2 2 0 1 0 0-4z"],
   mais: ["M12 5v14", "M5 12h14"],
+  voltar: ["M19 12H5.5", "M11.5 5.5L5 12l6.5 6.5"],
+  avancar: ["M5 12h13.5", "M12.5 5.5L19 12l-6.5 6.5"],
   tirar: ["M6.5 6.5l11 11", "M17.5 6.5l-11 11"],
   aparencia: ["M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z", "M12 4v16", "M12 8h4.5", "M12 12h8", "M12 16h4.5"],
   relogio: ["M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z", "M12 7.5V12l3 2"],
@@ -136,4 +138,26 @@ function controleDoRitmo() {
     h("div", { class: "campo" }, h("span", {}, t("velocidade")), segmentado(t("velocidade"), atual, Object.keys(RITMOS).map((r) => [r, t(r)]), (r) => mudar(...RITMOS[r]))),
     contador(t("ao_mesmo_tempo_p"), projetos, 10, (n) => mudar(n, agentes)),
     contador(t("ao_mesmo_tempo_a"), agentes, 32, (n) => mudar(projetos, n)));
+}
+
+// ---------- andamento ----------
+/** Para baixo: 100% só quando acabou. */
+const porCento = (parte) => `${Math.floor(parte * 100)}%`;
+/** Quanto de um job já foi feito, de 0 a 1. O que acabou, bem ou mal, não tem mais o que andar. */
+const parteDo = (j) => (ativo(j) ? j.andamento?.parte ?? 0 : 1);
+/** Em que etapa o job está, com a contagem quando há mais de um para contar. */
+function etapaDo(j) {
+  const a = j.andamento;
+  if (!a) return t(j.estado);
+  return a.total > 1 && a.etapa !== "conferindo" ? `${t(a.etapa)}: ${t("n_de_total", { n: a.feitos, total: a.total })}` : t(a.etapa);
+}
+/** `rotulo` fica à esquerda, em cima da barra. */
+function barraDeProgresso(rotulo, parte, classe = "") {
+  const cheia = h("span", { class: "cheia" });
+  cheia.style.width = `${parte * 100}%`;
+  // A tela se refaz a cada linha do log: o brilho segue de onde estava.
+  cheia.style.setProperty("--desde", `-${Date.now() % 2200}ms`);
+  return h("div", { class: `progresso ${classe}` },
+    h("div", { class: "progresso-texto" }, h("span", {}, rotulo), h("strong", {}, porCento(parte))),
+    h("div", { class: "trilho", role: "progressbar", "aria-label": rotulo, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.floor(parte * 100) }, cheia));
 }
