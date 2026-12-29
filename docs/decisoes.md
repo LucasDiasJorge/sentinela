@@ -86,5 +86,11 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 ### A14. Uma tela de relatório só, no app e no HTML
 - **Por quê:** duas telas divergiriam na primeira mudança. O `relatorio.js` do app vai embutido no `relatorio.html`, com os dados em JSON.
 - **Segurança:** o relatório mostra texto de modelo e de código alheio. Tudo entra como texto, e a política da página só deixa rodar os scripts com o hash certo. Segredos nas linhas em volta de um achado saem como `***`.
+- **O que é só do HTML:** o panorama, a leitura lado a lado, o CSV e os filtros no endereço. Eles pedem uma página larga, e a janela do app já tem a lateral.
 - **Custo:** o HTML precisa de JavaScript. Para ler sem ele, há o `relatorio.md`.
+- **Situação:** em vigor.
+
+### A15. A evolução só compara execuções iguais
+- **Por quê:** se uma execução não olhou dependências, o total cai sem que nada tenha melhorado. Entram na evolução as do mesmo alvo que fizeram as mesmas checagens, até 14.
+- **Limite:** o nível (`quick`, `normal`, `deep`) não separa. Uma varredura mais funda pode subir o total só por ter procurado mais.
 - **Situação:** em vigor.

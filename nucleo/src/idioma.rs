@@ -326,6 +326,162 @@ const TEXTOS: &[(&str, [&str; 3])] = &[
             "Esta página necesita JavaScript. El mismo informe, en texto, está en relatorio.md.",
         ],
     ),
+    ("evolucao", ["Evolução", "Trend", "Evolución"]),
+    (
+        "ultimas",
+        ["últimas {n} execuções", "last {n} runs", "últimas {n} ejecuciones"],
+    ),
+    ("total_n", ["{n} em aberto", "{n} open", "{n} abiertos"]),
+    ("esta", ["esta execução", "this run", "esta ejecución"]),
+    (
+        "mais_que_antes",
+        [
+            "{n} a mais que na anterior",
+            "{n} more than the previous run",
+            "{n} más que en la anterior",
+        ],
+    ),
+    (
+        "menos_que_antes",
+        [
+            "{n} a menos que na anterior",
+            "{n} fewer than the previous run",
+            "{n} menos que en la anterior",
+        ],
+    ),
+    (
+        "igual_a_antes",
+        ["igual à anterior", "same as the previous run", "igual que la anterior"],
+    ),
+    (
+        "primeira",
+        [
+            "Primeira execução deste alvo. A evolução aparece a partir da próxima.",
+            "First run for this target. The trend appears from the next one on.",
+            "Primera ejecución de este objetivo. La evolución aparece a partir de la próxima.",
+        ],
+    ),
+    ("onde", ["Onde estão", "Where they are", "Dónde están"]),
+    (
+        "mais_pastas",
+        ["e mais {n} pastas", "and {n} more folders", "y {n} carpetas más"],
+    ),
+    (
+        "atualizar",
+        [
+            "Pacotes para atualizar",
+            "Packages to update",
+            "Paquetes por actualizar",
+        ],
+    ),
+    ("avisos_n", ["{n} avisos", "{n} advisories", "{n} avisos"]),
+    ("aviso_1", ["1 aviso", "1 advisory", "1 aviso"]),
+    (
+        "resolve_todos",
+        [
+            "Resolve os {n} avisos do pacote",
+            "Fixes all {n} advisories",
+            "Resuelve los {n} avisos del paquete",
+        ],
+    ),
+    (
+        "mais_pacotes",
+        ["e mais {n} pacotes", "and {n} more packages", "y {n} paquetes más"],
+    ),
+    (
+        "por_especialista",
+        ["Por especialista", "By specialist", "Por especialista"],
+    ),
+    ("por_pacote", ["Por pacote", "By package", "Por paquete"]),
+    ("por_pasta", ["Por pasta", "By folder", "Por carpeta"]),
+    ("sem_especialista", ["Outros", "Other", "Otros"]),
+    ("exportar", ["Exportar CSV", "Export CSV", "Exportar CSV"]),
+    (
+        "imprimir",
+        ["Imprimir ou salvar PDF", "Print or save PDF", "Imprimir o guardar PDF"],
+    ),
+    ("tema_escuro", ["Tema escuro", "Dark theme", "Tema oscuro"]),
+    ("tema_claro", ["Tema claro", "Light theme", "Tema claro"]),
+    (
+        "por_que",
+        ["Por que essa severidade", "Why this severity", "Por qué esta severidad"],
+    ),
+    ("quem_ataca", ["Quem ataca", "Who attacks", "Quién ataca"]),
+    ("o_que_consegue", ["O que consegue", "What they get", "Qué consigue"]),
+    (
+        "anonimo",
+        [
+            "qualquer pessoa na rede, sem conta",
+            "anyone on the network, no account",
+            "cualquiera en la red, sin cuenta",
+        ],
+    ),
+    (
+        "autenticado",
+        [
+            "quem tem uma conta comum",
+            "anyone with a regular account",
+            "quien tiene una cuenta común",
+        ],
+    ),
+    (
+        "condicionado",
+        [
+            "depende de a vítima agir ou de uma condição rara",
+            "needs the victim to act or a rare condition",
+            "depende de que la víctima actúe o de una condición rara",
+        ],
+    ),
+    (
+        "privilegiado",
+        [
+            "só quem já tem acesso de administrador",
+            "only someone who already has admin access",
+            "solo quien ya tiene acceso de administrador",
+        ],
+    ),
+    (
+        "total",
+        [
+            "executar código, assumir contas ou ler e alterar a base inteira",
+            "run code, take over accounts, or read and change the whole database",
+            "ejecutar código, tomar cuentas o leer y cambiar toda la base",
+        ],
+    ),
+    (
+        "alto",
+        [
+            "ler ou alterar dados de outras pessoas, ou derrubar o serviço",
+            "read or change other people's data, or take the service down",
+            "leer o cambiar datos de otras personas, o tumbar el servicio",
+        ],
+    ),
+    (
+        "parcial",
+        [
+            "alcançar dados limitados ou degradar uma função",
+            "reach limited data or degrade a feature",
+            "alcanzar datos limitados o degradar una función",
+        ],
+    ),
+    (
+        "minimo",
+        [
+            "ver detalhes técnicos",
+            "see technical details",
+            "ver detalles técnicos",
+        ],
+    ),
+    (
+        "teclas",
+        [
+            "setas para navegar, / para pesquisar",
+            "arrows to move, / to search",
+            "flechas para navegar, / para buscar",
+        ],
+    ),
+    ("sim", ["sim", "yes", "sí"]),
+    ("nao", ["não", "no", "no"]),
 ];
 
 /// Todos os textos num idioma, para a tela do relatório.
@@ -361,6 +517,7 @@ mod testes {
         for fonte in [
             include_str!("relatorio.rs"),
             include_str!("../../app/ui/js/relatorio.js"),
+            include_str!("../../app/ui/js/panorama.js"),
             include_str!("../../app/ui/js/relatorio-avulso.js"),
         ] {
             for c in re.captures_iter(fonte) {

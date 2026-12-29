@@ -12,12 +12,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::achados::{combina, primeira_linha, Candidato};
-use crate::comparacao::{aceites, Aceite, Cobertura, Item, Produto, Resumo};
+use crate::comparacao::{aceites, evolucao, Aceite, Cobertura, Item, Ponto, Produto, Resumo};
 use crate::erro::Resultado;
 use crate::especialistas::por_id;
 use crate::idioma;
-use crate::julgamento::{Severidade, Situacao, Voto};
-use crate::repo::{encurtar, ler_json, Repo};
+use crate::julgamento::{Acesso, Escolha, Impacto, Severidade, Situacao, Voto};
+use crate::nomes;
+use crate::repo::{encurtar, gravar, ler_json, Repo};
 use crate::segredos;
 
 /// Linhas de código antes e depois da linha apontada.
@@ -38,6 +39,9 @@ pub struct Painel {
     pub com_ia: bool,
     pub itens: Vec<Linha>,
     pub cobertura: Cobertura,
+    /// Esta execução e as anteriores do mesmo alvo.
+    #[serde(default)]
+    pub evolucao: Vec<Ponto>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +86,11 @@ pub struct Linha {
     pub desde: Option<DateTime<Local>>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub especialista: String,
+    /// O par que deu a severidade, pelo voto de um cético que confirmou.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acesso: Option<Acesso>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impacto: Option<Impacto>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub simbolo: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -147,6 +156,8 @@ impl Linha {
             novo: false,
             desde: None,
             especialista: String::new(),
+            acesso: None,
+            impacto: None,
             simbolo: String::new(),
             cenario: String::new(),
             recomendacao: String::new(),
@@ -165,11 +176,33 @@ impl Linha {
 impl Painel {
     /// O de uma execução. As anteriores à 0.4.0 não o gravavam: ele sai do resultado.
     pub fn da_pasta(repo: &Repo, pasta: &Path) -> Resultado<Self> {
-        let pronto = pasta.join("relatorio.json");
-        if pronto.is_file() {
-            return ler_json(&pronto);
+        let resultado: Produto = ler_json(&pasta.join("resultado.json"))?;
+        let novo = Self::montar(&resultado, repo);
+        let gravado = pasta.join("relatorio.json");
+        if !gravado.is_file() {
+            return Ok(novo);
         }
-        Ok(Self::montar(&ler_json(&pasta.join("resultado.json"))?, repo))
+        // O código pode ter mudado desde a varredura: vale o trecho guardado nela.
+        let velho: Self = ler_json(&gravado)?;
+        let mut trechos: HashMap<String, Linha> = velho.itens.into_iter().map(|l| (l.id.clone(), l)).collect();
+        let itens = novo.itens.into_iter().map(|l| match trechos.remove(&l.id) {
+            Some(v) if !l.id.is_empty() => Linha {
+                codigo: v.codigo,
+                caminho: v.caminho,
+                trecho: v.trecho,
+                ..l
+            },
+            _ => l,
+        });
+        Ok(Self {
+            itens: itens.collect(),
+            ..novo
+        })
+    }
+
+    /// Regrava o HTML de uma execução com a tela desta versão.
+    pub fn regravar_html(repo: &Repo, pasta: &Path) -> Resultado<()> {
+        gravar(&pasta.join("relatorio.html"), &Self::da_pasta(repo, pasta)?.html())
     }
 
     pub fn montar(p: &Produto, repo: &Repo) -> Self {
@@ -204,11 +237,19 @@ impl Painel {
                 Situacao::Rejeitado => Estado::Rejeitado,
             };
             let codigo = leitor.em_volta(d);
+            let nota = j
+                .votos
+                .iter()
+                .filter(|v| v.voto == Escolha::Confirma)
+                .filter_map(|v| Some((v.acesso?, v.impacto?)))
+                .find(|(a, i)| Some(Severidade::de(*a, *i)) == j.severidade);
             linhas.push(completar(Linha {
                 linha: Some(d.linha),
                 severidade: j.severidade,
                 classe: d.cwe.clone(),
                 especialista: d.especialista.clone(),
+                acesso: nota.map(|n| n.0),
+                impacto: nota.map(|n| n.1),
                 simbolo: d.simbolo.clone(),
                 cenario: d.cenario.clone(),
                 recomendacao: d.recomendacao.clone(),
@@ -271,6 +312,7 @@ impl Painel {
             com_ia: p.fez.ia,
             itens: linhas,
             cobertura,
+            evolucao: evolucao(p, repo),
         }
     }
 
@@ -282,6 +324,7 @@ impl Painel {
             painel: &'a Painel,
             textos: BTreeMap<&'static str, &'static str>,
             especialistas: BTreeMap<&'a str, &'static str>,
+            classes: BTreeMap<&'a str, &'static str>,
         }
         let ids = self.itens.iter().map(|i| &i.especialista);
         let das_areas = self.cobertura.examinado.iter().flat_map(|x| &x.especialistas);
@@ -291,6 +334,11 @@ impl Painel {
             especialistas: ids
                 .chain(das_areas)
                 .filter_map(|id| Some((id.as_str(), por_id(id)?.nome(idioma))))
+                .collect(),
+            classes: self
+                .itens
+                .iter()
+                .filter_map(|i| Some((i.classe.as_str(), nomes::da_classe(&i.classe, idioma)?)))
                 .collect(),
         };
         serde_json::to_value(tela).unwrap_or_default()
@@ -309,6 +357,7 @@ impl Painel {
         const TELA: &str = concat!(
             include_str!("../../app/ui/js/elementos.js"),
             include_str!("../../app/ui/js/relatorio.js"),
+            include_str!("../../app/ui/js/panorama.js"),
             include_str!("../../app/ui/js/relatorio-avulso.js"),
         );
         // Só roda o que está aqui: o resto da página é dado, e a CSP barra o que não tiver o hash.
@@ -430,6 +479,7 @@ mod testes {
             com_ia: true,
             itens: vec![],
             cobertura: Cobertura::default(),
+            evolucao: vec![],
         };
         let h = p.html();
         assert!(!h.contains("<img") && !h.contains("alert(1)</script>"));

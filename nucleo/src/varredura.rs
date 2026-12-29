@@ -184,7 +184,7 @@ pub fn varrer(
         equipe.trabalhar(&pasta, &mut p)?;
         p.fez.ia = true;
     }
-    comparar(&mut p, &repo, &pasta)?;
+    comparar(&mut p, &repo)?;
     let relatorio = relatorio::gravar_tudo(&p, &repo, &pasta)?;
     Ok(Saida {
         produto: p,
@@ -254,7 +254,7 @@ pub fn fechar_na_pasta(
     p.cobertura = ler_json(&pasta.join("cobertura.json"))?;
     p.fez.ia = true;
     regras_fixas(repo, &mut p, com_segredos, fonte, avisar)?;
-    comparar(&mut p, repo, pasta)?;
+    comparar(&mut p, repo)?;
     let relatorio = relatorio::gravar_tudo(&p, repo, pasta)?;
     Ok(Saida {
         produto: p,

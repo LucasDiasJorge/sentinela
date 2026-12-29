@@ -77,7 +77,8 @@ function telaDoJob() {
 /** No app, o que sai da tela passa pelo Rust: ele confere o endereço e o arquivo. */
 const acoesDoRelatorio = (id) => ({
   link: (texto, url) => h("button", { type: "button", class: "fora", onclick: () => pedir("abrir_link", { url }) }, texto),
-  codigo: (arquivo, linha, texto) => botao(texto, () => pedir("abrir_codigo", { id, arquivo, linha }), "secundario pequeno"),
+  codigo: (arquivo, linha, texto, classe = "botao secundario pequeno") =>
+    h("button", { type: "button", class: classe, onclick: () => pedir("abrir_codigo", { id, arquivo, linha }) }, texto),
 });
 
 /** Busca o log e, quando houver, o relatório do job aberto. */

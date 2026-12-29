@@ -68,12 +68,22 @@ Os roteiros são arquivos Markdown em [`skill/security/especialistas`](skill/sec
 
 ## Relatório
 
-![Relatório de um job, com dados de exemplo](docs/prints/relatorio.png)
+O `relatorio.html` é um arquivo só e funciona sem internet. No app, **Abrir no navegador** leva a ele.
 
+![O relatorio.html, com dados de exemplo](docs/prints/relatorio-html.png)
+
+- **Panorama:** quanto há em aberto, a evolução entre execuções, em que pastas os problemas estão e quais pacotes atualizar. Um clique em qualquer número filtra a lista, e uma coluna da evolução abre o relatório daquele dia.
+- **Leitura lado a lado:** a lista à esquerda e o item inteiro à direita. As setas andam pela lista.
 - **Pesquisa** em tudo: título, arquivo, CWE, CVE, pacote, cenário, código e evidência. Não liga para acento nem maiúscula, e diz onde achou. A tecla `/` leva à busca.
-- **Filtros** por situação, severidade, tipo, especialista, pasta e "só os novos". O número em cada filtro é quanto ele vai mostrar.
-- Cada item abre com o cenário, o código em volta, o caminho do ataque, a recomendação e os votos. Dá para abrir a linha no VS Code, copiar o comando de correção ou copiar em Markdown.
-- É a mesma tela no app e no `relatorio.html`, que é um arquivo só e funciona sem internet. Ao imprimir, sai o que estiver filtrado.
+- **Filtros** por situação, severidade, tipo, especialista, pasta e "só os novos", e agrupamento por arquivo, pasta, especialista ou pacote. Eles ficam no endereço: recarregar não os perde.
+- **Cada item** traz o cenário, o código em volta, o caminho do ataque, por que tem aquela severidade, a recomendação e os votos. Dá para abrir a linha no VS Code e copiar o comando de correção.
+- **Para levar:** CSV do que estiver filtrado, Markdown de um item e impressão ou PDF.
+
+No app, a página do job tem a mesma pesquisa, os mesmos filtros e os mesmos itens:
+
+![Relatório de um job no app, com dados de exemplo](docs/prints/relatorio.png)
+
+Relatórios de versões passadas ganham a página nova quando você os abre pelo app. Pelo terminal, `sentinela html` refaz todos os do repositório.
 
 ## Agendado
 
@@ -100,6 +110,7 @@ sentinela scan --specialist documentos-fiscais
 sentinela specialists               # quais têm trabalho neste código, e onde
 sentinela scan --no-ai              # só segredos e dependências, sem gastar token
 sentinela secrets --history
+sentinela html                      # refaz os relatórios antigos com a página desta versão
 sentinela hook install              # o git recusa um commit que acrescente um segredo
 sentinela setup --repo              # comandos em .github/, para o time
 sentinela doctor

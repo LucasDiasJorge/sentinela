@@ -8,8 +8,9 @@ use sentinela_nucleo::agenda::{pasta_dos_dados, Config, Motor, Provedor, Tarefa}
 use sentinela_nucleo::comparacao::{aceitar, Item, Produto};
 use sentinela_nucleo::dependencias::{consultar, Osv};
 use sentinela_nucleo::especialistas::Indicios;
-use sentinela_nucleo::execucao::{abrir, iniciar, Modo, Nivel};
+use sentinela_nucleo::execucao::{abrir, iniciar, listar, Modo, Nivel};
 use sentinela_nucleo::julgamento::Severidade;
+use sentinela_nucleo::painel::Painel;
 use sentinela_nucleo::repo::{com_barra, gravar_json, Repo};
 use sentinela_nucleo::varredura::{catalogo, fechar_na_pasta, kernel_padrao, varrer, Saida};
 use sentinela_nucleo::{achados, idioma, instalacao, patch, sarif, segredos, Controle, Erro, Resultado};
@@ -102,6 +103,11 @@ enum Comando {
         no_secrets: bool,
         #[arg(long)]
         no_deps: bool,
+    },
+    /// Rewrite the HTML reports of past runs with this version's page
+    Html {
+        #[arg(default_value = ".")]
+        path: PathBuf,
     },
     /// Fix workspace of a finding (used by /security)
     #[command(subcommand)]
@@ -341,6 +347,16 @@ fn rodar(comando: Comando) -> Resultado<ExitCode> {
             let fonte = (!no_deps).then_some(&osv as _);
             let s = fechar_na_pasta(&repo, &pasta, e, !no_secrets, fonte, &|l| eprintln!("· {l}"))?;
             mostrar(&s);
+        }
+        Comando::Html { path } => {
+            let repo = Repo::achar(&path)?;
+            for pasta in listar(&repo) {
+                // Uma execução que parou no meio não tem resultado, nem relatório.
+                if pasta.join("resultado.json").is_file() {
+                    Painel::regravar_html(&repo, &pasta)?;
+                    println!("{}", com_barra(&pasta.join("relatorio.html")));
+                }
+            }
         }
         Comando::Patch(o) => return oficina(o),
         Comando::Clean { run } => {

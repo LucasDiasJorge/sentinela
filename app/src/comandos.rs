@@ -116,7 +116,7 @@ pub fn apagar_job(servico: S, id: String) -> R<()> {
     servico.apagar_job(&id).map_err(texto)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn abrir_relatorio(app: AppHandle, servico: S, id: String) -> R<()> {
     let r = servico
         .job(&id)
@@ -124,6 +124,8 @@ pub fn abrir_relatorio(app: AppHandle, servico: S, id: String) -> R<()> {
         .relatorio
         .filter(|r| r.is_file())
         .ok_or("o relatório foi apagado do repositório")?;
+    // Um job de uma versão passada abre com a tela de agora. Se não der, abre como estava.
+    let _ = execucao(&servico, &id).and_then(|(repo, pasta)| Painel::regravar_html(&repo, &pasta).map_err(texto));
     app.opener()
         .open_path(r.display().to_string(), None::<&str>)
         .map_err(texto)

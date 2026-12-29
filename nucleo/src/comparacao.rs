@@ -226,18 +226,52 @@ impl Resumo {
     }
 }
 
+/// Uma execução na evolução do alvo.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Ponto {
+    /// O nome da pasta da execução.
+    pub pasta: String,
+    pub inicio: DateTime<Local>,
+    #[serde(flatten)]
+    pub resumo: Resumo,
+}
+
+/// Quantas execuções a evolução mostra.
+const NA_EVOLUCAO: usize = 14;
+
+/// Esta execução e as anteriores comparáveis, da mais velha para a mais nova. Só entram as
+/// que fizeram as mesmas checagens: sem dependências, o total cairia sem nada melhorar.
+pub fn evolucao(produto: &Produto, repo: &Repo) -> Vec<Ponto> {
+    let ponto = |p: &Produto, pasta: String| Ponto {
+        pasta,
+        inicio: p.execucao.inicio,
+        resumo: p.resumo(),
+    };
+    let mut saida: Vec<Ponto> = anteriores(&produto.execucao, repo)
+        .filter(|(_, p)| p.fez == produto.fez)
+        .take(NA_EVOLUCAO - 1)
+        .map(|(pasta, p)| ponto(&p, pasta))
+        .collect();
+    saida.reverse();
+    saida.push(ponto(produto, String::new()));
+    saida
+}
+
+/// As execuções terminadas do mesmo alvo antes desta, da mais nova para a mais velha.
+fn anteriores<'a>(e: &'a Execucao, repo: &Repo) -> impl Iterator<Item = (String, Produto)> + 'a {
+    listar(repo).into_iter().filter_map(move |pasta| {
+        let p: Produto = ler_json(&pasta.join("resultado.json")).ok()?;
+        let a = &p.execucao;
+        let mesmo = a.inicio < e.inicio && (a.modo, &a.escopo, &a.base) == (e.modo, &e.escopo, &e.base);
+        mesmo.then(|| (pasta.file_name().unwrap_or_default().to_string_lossy().into_owned(), p))
+    })
+}
+
 /// Compara com as execuções do mesmo alvo e aplica os riscos aceitos.
-pub fn comparar(produto: &mut Produto, repo: &Repo, pasta: &Path) -> Resultado<()> {
-    let e = &produto.execucao;
-    let anteriores: Vec<Produto> = listar(repo)
-        .into_iter()
-        .filter(|p| p != pasta)
-        .filter_map(|p| ler_json::<Produto>(&p.join("resultado.json")).ok())
-        .filter(|p| {
-            let a = &p.execucao;
-            a.inicio < e.inicio && (a.modo, &a.escopo, &a.base) == (e.modo, &e.escopo, &e.base)
-        })
+pub fn comparar(produto: &mut Produto, repo: &Repo) -> Resultado<()> {
+    let anteriores: Vec<Produto> = anteriores(&produto.execucao, repo)
         .take(MEMORIA)
+        .map(|(_, p)| p)
         .collect();
     let itens = produto.itens();
     // Da mais nova para a mais velha: fica a data da mais velha.

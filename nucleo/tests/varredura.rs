@@ -204,6 +204,19 @@ fn varre_compara_com_a_anterior_e_respeita_o_risco_aceito() {
     std::fs::remove_file(pasta.join("relatorio.json")).unwrap();
     let refeito = Painel::da_pasta(&repo, pasta).unwrap();
     assert_eq!(gravado.para_a_tela("en"), refeito.para_a_tela("en"));
+    // A evolução traz as três de antes e esta, que é a única sem pasta para abrir.
+    let totais: Vec<_> = refeito
+        .evolucao
+        .iter()
+        .map(|p| (p.resumo.high, p.pasta.is_empty()))
+        .collect();
+    assert_eq!(totais, [(1, false), (1, false), (0, false), (0, true)]);
+    // Um HTML de uma versão passada é trocado pelo de agora.
+    std::fs::write(&s.relatorio, "velho").unwrap();
+    Painel::regravar_html(&repo, pasta).unwrap();
+    assert!(std::fs::read_to_string(&s.relatorio)
+        .unwrap()
+        .contains("montarPanorama"));
     assert_eq!(refeito.itens[0].estado, EstadoDoItem::Corrigido);
     // Os relatórios não sujam o repositório; o risco aceito vai para o git.
     let status = git(p.path(), &["status", "--porcelain", "-uall"]).unwrap();
