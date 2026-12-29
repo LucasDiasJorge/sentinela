@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "A tela só chama os comandos do app e ouve o aviso de que algo mudou.",
+  "windows": ["principal"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}
