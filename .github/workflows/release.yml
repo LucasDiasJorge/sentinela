@@ -1,0 +1,95 @@
+# Gera o instalador da versão que está no Cargo.toml, testa a instalação e publica.
+# Só roda quando alguém clica: Actions › Publicar release › Run workflow.
+name: Publicar release
+
+on:
+  workflow_dispatch:
+    inputs:
+      rascunho:
+        description: Deixar como rascunho, para testar antes de publicar
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Só a partir da main, e uma vez por versão
+        id: versao
+        shell: bash
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Escolha a branch main."; exit 1; }
+          versao=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$versao")" ]; then
+            echo "::error::A v$versao já foi publicada. Suba a versão no Cargo.toml."; exit 1
+          fi
+          echo "versao=$versao" >> "$GITHUB_OUTPUT"
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo test --locked
+      - name: Programa do terminal, que vai dentro do pacote
+        shell: bash
+        run: |
+          cargo build --release --locked -p sentinela-cli
+          mkdir -p app/binarios
+          cp target/release/sentinela.exe app/binarios/sentinela-x86_64-pc-windows-msvc.exe
+      - name: Instalador
+        working-directory: app
+        run: npx --yes @tauri-apps/cli@2 build --config tauri.pacote.json --bundles nsis
+      - name: Instalar de verdade e usar
+        shell: pwsh
+        run: |
+          $setup = Get-Item target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $pasta = "$env:LOCALAPPDATA\Sentinela"
+          Get-ChildItem $pasta | Format-Table Name, Length
+          # A primeira abertura instala os comandos no Copilot sozinha.
+          $env:SENTINELA_DADOS = "$env:RUNNER_TEMP\dados"
+          $app = Start-Process "$pasta\sentinela-app.exe" -ArgumentList '--hidden' -PassThru
+          Start-Sleep 15
+          if ($app.HasExited) { throw "o app fechou sozinho (código $($app.ExitCode))" }
+          Stop-Process $app
+          $skill = "$HOME\.copilot\skills\security\SKILL.md"
+          if (-not (Test-Path $skill)) { throw 'os comandos não foram instalados no Copilot' }
+          # A chamada escrita na skill tem de funcionar no PowerShell, como está.
+          $chamada = [regex]::Match((Get-Content $skill -Raw), 'exatamente: `(.+?)`').Groups[1].Value
+          Write-Host "chamada: $chamada"
+          Invoke-Expression "$chamada --version"
+          if ($LASTEXITCODE) { throw 'a chamada da skill falhou' }
+          Invoke-Expression "$chamada doctor"
+          Invoke-Expression "$chamada scan --no-ai --lang pt-BR"
+          if ($LASTEXITCODE) { throw 'a varredura falhou' }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: instalador
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  publicar:
+    needs: instalador
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSAO: ${{ needs.instalador.outputs.versao }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          name: instalador
+          path: pacote
+      - name: Hashes, tag e release
+        run: |
+          (cd pacote && sha256sum -- *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release create "v$VERSAO" pacote/* --target "$GITHUB_SHA" --title "Sentinela $VERSAO" --generate-notes ${{ inputs.rascunho && '--draft' || '' }}

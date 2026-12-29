@@ -4,3 +4,5 @@
 Thumbs.db
 # Resultados de varreduras deste próprio repositório
 .sentinela/execucoes/
+# Copiado na hora de gerar o instalador
+/app/binarios/
