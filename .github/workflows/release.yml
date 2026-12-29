@@ -93,3 +93,41 @@ jobs:
         run: |
           (cd pacote && sha256sum -- *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
           gh release create "v$VERSAO" pacote/* --target "$GITHUB_SHA" --title "Sentinela $VERSAO" --generate-notes ${{ inputs.rascunho && '--draft' || '' }}
+
+  # A prova de que quem já tem o app recebe esta versão.
+  atualizacao:
+    name: A versão anterior se atualiza sozinha
+    needs: [instalador, publicar]
+    if: ${{ !inputs.rascunho }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NOVA: ${{ needs.instalador.outputs.versao }}
+    steps:
+      - shell: pwsh
+        run: |
+          # O atualizador existe desde a 0.3.0.
+          $anterior = gh api "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[].tag_name' |
+            ForEach-Object { [version]$_.TrimStart('v') } |
+            Where-Object { $_ -lt [version]$env:NOVA -and $_ -ge [version]'0.3.0' } |
+            Sort-Object | Select-Object -Last 1
+          if (-not $anterior) { Write-Host 'nenhuma versão anterior com atualizador'; exit 0 }
+          gh release download "v$anterior" -R $env:GITHUB_REPOSITORY -p '*setup.exe' -D anterior
+          Start-Process (Get-Item anterior/*setup.exe) -ArgumentList '/S' -Wait
+          $pasta = "$env:LOCALAPPDATA\Sentinela"
+          Write-Host "instalada: $(& "$pasta\sentinela.exe" --version)"
+          Start-Process "$pasta\sentinela-app.exe" -ArgumentList '--hidden'
+          foreach ($i in 1..40) {
+            Start-Sleep 6
+            $agora = try { & "$pasta\sentinela.exe" --version } catch { 'trocando os arquivos' }
+            $aberto = Get-Process sentinela-app -ErrorAction SilentlyContinue
+            Write-Host "$agora, app aberto: $([bool]$aberto)"
+            if ($agora -eq "sentinela $env:NOVA" -and $aberto) {
+              Start-Sleep 20
+              if (-not (Get-Process sentinela-app -ErrorAction SilentlyContinue)) { throw 'o app fechou depois de atualizar' }
+              exit 0
+            }
+          }
+          Get-ChildItem $pasta -Recurse | Format-Table FullName, Length
+          throw "não se atualizou para a $env:NOVA"

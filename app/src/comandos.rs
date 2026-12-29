@@ -10,10 +10,12 @@ use sentinela_nucleo::modelos::{self, Modelo};
 use sentinela_nucleo::repo::ler_json;
 use sentinela_nucleo::servico::{Job, Servico};
 use serde::Serialize;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+
+use crate::atualizacao::{self, Atualizador, Situacao};
 
 type R<T> = Result<T, String>;
 type S<'a> = State<'a, Arc<Servico>>;
@@ -33,6 +35,7 @@ pub struct EstadoDaTela {
     comandos: Instalada,
     com_o_sistema: bool,
     versao: &'static str,
+    atualizacao: Situacao,
 }
 
 #[tauri::command(async)]
@@ -60,6 +63,7 @@ pub fn estado(app: AppHandle, servico: S) -> R<EstadoDaTela> {
         comandos: instalacao::pasta_do_usuario().map_or(Instalada::Nao, |p| instalacao::situacao(&p)),
         com_o_sistema: app.autolaunch().is_enabled().unwrap_or(false),
         versao: sentinela_nucleo::VERSAO,
+        atualizacao: app.state::<Atualizador>().situacao(),
         config,
     })
 }
@@ -190,6 +194,27 @@ pub fn janela(janela: WebviewWindow, acao: &str) -> R<bool> {
     .map_err(texto)?;
     // Depois de fechar não há mais a quem perguntar.
     Ok(janela.is_maximized().unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn atualizar_sozinho(servico: S, ligado: bool) -> R<()> {
+    servico
+        .mudar_config(|c| {
+            c.atualizar_sozinho = ligado;
+            Ok(())
+        })
+        .map(drop)
+        .map_err(texto)
+}
+
+#[tauri::command(async)]
+pub fn conferir_atualizacao(app: AppHandle) {
+    atualizacao::conferir(&app);
+}
+
+#[tauri::command(async)]
+pub fn instalar_atualizacao(app: AppHandle) -> R<()> {
+    atualizacao::instalar(&app, false).map_err(texto)
 }
 
 #[tauri::command]

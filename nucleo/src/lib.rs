@@ -8,6 +8,7 @@
 
 pub mod achados;
 pub mod agenda;
+pub mod atualizacao;
 pub mod comparacao;
 pub mod dependencias;
 pub mod erro;

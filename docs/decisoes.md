@@ -13,6 +13,7 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 | V5 | Repositório próprio, com commits no seu nome |
 | V6 | Tela com o visual e a navegação do Crivo |
 | V7 | Modelo escolhido em uma lista, e não digitado |
+| V8 | Atualização automática |
 
 ## Decididas pela IA, para você revisar
 
@@ -60,4 +61,11 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 ### A10. CSS copiado do Crivo, sem o tema Vidro
 - **Por quê:** tokens, temas e peças são os mesmos arquivos, então os dois apps ficam iguais. O Vidro depende de efeitos da janela que aumentariam a parte específica do Windows.
 - **Custo:** uma mudança de estilo no Crivo precisa ser trazida à mão. `crivo.css` só tem o que veio de lá; o resto fica em `sentinela.css`.
+- **Situação:** em vigor.
+
+### A11. Atualização pelo instalador da release, com hash, em vez do atualizador do Tauri
+- **Por quê:** o do Tauri exige um par de chaves de assinatura e um endereço público. Com o repositório privado, o app usa o `gh` da máquina para baixar, sem ler nem guardar token. É o caminho do Crivo, com a instalação feita sozinha.
+- **O que protege:** a versão só anda para a frente, e o instalador é conferido com o `SHA256SUMS.txt` ao baixar e de novo ao executar.
+- **O que não protege:** quem puder publicar release no seu repositório publica também o hash. Uma assinatura com chave fora do GitHub fecharia isso, e vale a pena se o repositório ficar público ou ganhar outros colaboradores.
+- **Quando instala:** janela fechada, nenhum job na fila e nenhum horário nos próximos 3 minutos. Uma versão que não pegou não é tentada sozinha de novo.
 - **Situação:** em vigor.

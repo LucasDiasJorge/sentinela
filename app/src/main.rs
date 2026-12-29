@@ -4,6 +4,7 @@
 //! O app da bandeja. A janela só existe enquanto está aberta: fechada, o app ocupa pouco
 //! e o agendador continua.
 
+mod atualizacao;
 mod bandeja;
 mod comandos;
 
@@ -23,7 +24,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
 /// Passado na inicialização com o Windows: começa só na bandeja.
-const ESCONDIDO: &str = "--hidden";
+pub const ESCONDIDO: &str = "--hidden";
 
 fn main() {
     let mudou = Arc::new(AtomicBool::new(false));
@@ -57,6 +58,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(servico.clone())
+        .manage(atualizacao::Atualizador::default())
         .invoke_handler(tauri::generate_handler![
             comandos::estado,
             comandos::log,
@@ -69,6 +71,9 @@ fn main() {
             comandos::escolher_pasta,
             comandos::pausar,
             comandos::ajustar,
+            comandos::atualizar_sozinho,
+            comandos::conferir_atualizacao,
+            comandos::instalar_atualizacao,
             comandos::mudar_aparencia,
             comandos::modelos,
             comandos::problemas,
@@ -80,6 +85,7 @@ fn main() {
             bandeja::criar(app.handle())?;
             preparar(app.handle(), &servico);
             trabalhar(app.handle(), servico, mudou);
+            atualizacao::acompanhar(app.handle());
             if !std::env::args().any(|a| a == ESCONDIDO) {
                 mostrar(app.handle());
             }

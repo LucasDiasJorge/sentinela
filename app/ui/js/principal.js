@@ -64,7 +64,11 @@ function desenharLateral() {
         agendas.map((a) => h("button", { type: "button", class: `lateral-item ${lugar.tela === "agenda" && lugar.id === a.id ? "ativo" : ""}`, title: a.tarefa.pasta, onclick: () => irPara("agenda", a.id) },
           h("span", { class: "duas-linhas" }, h("span", { class: "nome" }, a.nome),
             emAndamento(a) ? h("span", { class: "etapa-mini rodando" }, t("rodando")) : h("span", { class: "etapa-mini" }, situacaoDaAgenda(a))))))),
-    h("div", { class: "lateral-pe" }, h("div", { class: "lateral-icones" },
+    h("div", { class: "lateral-pe" },
+      estado.atualizacao.tipo === "pronta" && h("div", { class: "lateral-atualizacao" },
+        h("span", {}, t("at_pronta", { v: estado.atualizacao.versao })),
+        h("button", { type: "button", class: "link", onclick: instalarVersao }, t("reiniciar"))),
+      h("div", { class: "lateral-icones" },
       h("button", { type: "button", class: "icone-botao", title: t("aparencia"), "aria-label": t("aparencia"), onclick: abrirAparencia }, icone("aparencia")),
       h("span", { class: "lateral-versao" }, `v${estado.versao}`))));
 }

@@ -260,6 +260,22 @@ impl Servico {
         Ok(vencidas.len())
     }
 
+    /// Dá para reiniciar o app agora? Nada na fila e nenhum horário nos próximos minutos.
+    pub fn livre(&self, agora: DateTime<Local>) -> bool {
+        let d = self.dentro.lock().unwrap();
+        let ocupado = d
+            .jobs
+            .iter()
+            .any(|j| matches!(j.estado, Estado::Fila | Estado::Rodando));
+        let logo = agora + chrono::Duration::minutes(3);
+        let vem_ai = d
+            .config
+            .agendas
+            .iter()
+            .any(|a| a.ativa && (a.vencida(agora).is_some() || a.proxima(agora).is_some_and(|p| p <= logo)));
+        !ocupado && (d.config.pausado || !vem_ai)
+    }
+
     /// Para o job que está rodando ou tira da fila o que espera.
     pub fn parar(&self, id: &str) {
         {

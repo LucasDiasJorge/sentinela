@@ -172,9 +172,12 @@ fn o_relogio_enfileira_uma_vez_e_so_avisa_do_que_e_novo() {
     let s = servico(d.path());
     s.salvar_agenda(agenda(p.path())).unwrap();
     assert_eq!(s.conferir_relogio(Local::now()).unwrap(), 0, "criar não dispara");
+    assert!(s.livre(Local::now() + Duration::hours(2)));
 
     let amanha = Local::now() + Duration::days(1) + Duration::minutes(1);
+    assert!(!s.livre(amanha - Duration::minutes(2)), "um horário está chegando");
     assert_eq!(s.conferir_relogio(amanha).unwrap(), 1);
+    assert!(!s.livre(Local::now() + Duration::hours(2)), "há um job na fila");
     assert_eq!(
         s.conferir_relogio(amanha).unwrap(),
         0,

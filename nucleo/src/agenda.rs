@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::erro::{regra, Resultado};
 use crate::execucao::{Modo, Nivel};
-use crate::repo::{gravar_json, ler_json, Repo};
+use crate::repo::{gravar_json, ler_json, no_path, Repo};
 
 /// Se o computador estava desligado na hora, ainda roda ao ligar, até este limite.
 const TOLERANCIA: Duration = Duration::hours(12);
@@ -34,11 +34,7 @@ impl Provedor {
 
     /// Onde ele está no PATH.
     pub fn executavel(self) -> Option<PathBuf> {
-        let extensoes: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
-        let caminhos = std::env::var_os("PATH")?;
-        std::env::split_paths(&caminhos)
-            .flat_map(|d| extensoes.iter().map(move |e| d.join(format!("{}{e}", self.programa()))))
-            .find(|c| c.is_file())
+        no_path(self.programa())
     }
 
     pub fn instalado(self) -> bool {
@@ -215,6 +211,8 @@ pub struct Config {
     pub pausado: bool,
     pub avisar: Avisar,
     pub aparencia: Aparencia,
+    /// Instala a versão nova sem perguntar, quando ninguém está usando.
+    pub atualizar_sozinho: bool,
     /// Já perguntamos/instalamos os comandos do Copilot uma vez.
     pub apresentado: bool,
     pub agendas: Vec<Agenda>,
@@ -262,6 +260,7 @@ impl Default for Config {
             pausado: false,
             avisar: Avisar::Novos,
             aparencia: Aparencia::default(),
+            atualizar_sozinho: true,
             apresentado: false,
             agendas: vec![],
         }

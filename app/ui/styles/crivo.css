@@ -749,3 +749,27 @@ details.cartao:not([open]) {
   height: 7px;
   border-radius: 3px;
 }
+
+/* --- a versão nova, no pé da lateral (lateral.css) --- */
+
+.lateral-atualizacao {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: var(--e2) 10px;
+  border: 1px solid var(--borda);
+  border-radius: var(--raio-m);
+  background: var(--superficie);
+  font-size: var(--tamanho-p);
+}
+
+.lateral-atualizacao .link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--destaque-forte);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

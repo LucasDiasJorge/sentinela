@@ -22,6 +22,8 @@ gh release download -R LucasDiasJorge/sentinela -p "*setup.exe" -D $env:TEMP --c
 & (Get-Item "$env:TEMP\Sentinela_*setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1)
 ```
 
+**Atualizações:** o app confere ao abrir e a cada 4 horas, baixa a versão nova, valida o hash e se instala quando a janela está fechada e nada está rodando. Enquanto o repositório for privado, ele baixa com o login do [GitHub CLI](https://cli.github.com): rode `gh auth login` uma vez. Para decidir você mesmo quando instalar, desligue em **Ajustes › Atualizações**.
+
 Para a varredura **agendada**, você também precisa do CLI do provedor, instalado e com login feito: `npm install -g @anthropic-ai/claude-code` ou `npm install -g @github/copilot`. O `/security` no chat não precisa deles.
 
 ## No chat do Copilot
@@ -79,7 +81,7 @@ sentinela doctor
 | --- | --- |
 | Relatórios (`.html`, `.md`, `.sarif`) e patches | `.sentinela/execucoes/` do repositório analisado, ignorado pelo git |
 | Riscos aceitos e modelo de ameaças | `.sentinela/` do repositório, para versionar |
-| Agendamentos e histórico | `%LOCALAPPDATA%\Sentinela` |
+| Agendamentos, histórico e instalador baixado | `%LOCALAPPDATA%\Sentinela` |
 
 ## Antes de confiar
 
@@ -98,6 +100,6 @@ cargo build -p sentinela-cli && cargo run -p sentinela-app
 
 O [planejamento](docs/PLANEJAMENTO.md) mostra a arquitetura e as fases. As [decisões](docs/decisoes.md) separam as suas das que a IA tomou.
 
-**Publicar uma versão:** suba `version` no `Cargo.toml`, leve para a `main` e rode **Actions › Publicar release**.
+**Publicar uma versão:** suba `version` no `Cargo.toml`, leve para a `main` e rode **Actions › Publicar release**. Depois de publicar, o workflow instala a versão anterior e confere se ela se atualiza sozinha.
 
 Projeto independente, sem ligação com a Anthropic, a Microsoft ou o GitHub. MIT.

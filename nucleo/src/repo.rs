@@ -24,6 +24,15 @@ pub fn comando(programa: impl AsRef<OsStr>) -> Command {
     c
 }
 
+/// Procura um programa no PATH.
+pub fn no_path(nome: &str) -> Option<PathBuf> {
+    let extensoes: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    let caminhos = std::env::var_os("PATH")?;
+    std::env::split_paths(&caminhos)
+        .flat_map(|d| extensoes.iter().map(move |e| d.join(format!("{nome}{e}"))))
+        .find(|c| c.is_file())
+}
+
 /// Roda o git e devolve a saída. Nunca pergunta senha.
 pub fn git(pasta: &Path, args: &[&str]) -> Resultado<String> {
     let saida = comando("git")

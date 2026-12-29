@@ -22,6 +22,13 @@ function telaDeAjustes() {
       h("div", { class: "campo" }, marcar(t("com_o_sistema"), estado.com_o_sistema, (ligado) => pedir("iniciar_com_o_sistema", { ligado })),
         h("span", { class: "pequeno-texto" }, t("com_o_sistema_nota"))),
       h("div", { class: "botoes" }, botao(t("aparencia"), abrirAparencia))),
+    cartao(t("atualizacoes"),
+      h("p", { class: "suave-texto quebra" }, situacaoDaVersao()),
+      h("div", { class: "campo" }, marcar(t("atualizar_sozinho"), c.atualizar_sozinho, (ligado) => pedir("atualizar_sozinho", { ligado })),
+        h("span", { class: "pequeno-texto" }, t("atualizar_sozinho_nota"))),
+      h("div", { class: "botoes" }, estado.atualizacao.tipo === "pronta"
+        ? botao(t("reiniciar"), instalarVersao, "primario")
+        : botao(t("conferir_agora"), () => pedir("conferir_atualizacao"), "secundario", { disabled: ["conferindo", "baixando"].includes(estado.atualizacao.tipo) }))),
     cartao(t("copilot"), h("p", { class: "suave-texto" }, t(frase)), h("div", { class: "botoes" },
       estado.comandos !== "sim" && botao(t(estado.comandos === "nao" ? "instalar" : "atualizar"), () => pedir("comandos_no_copilot", { instalar: true }), "primario"),
       estado.comandos !== "nao" && botao(t("desinstalar"), () => pedir("comandos_no_copilot", { instalar: false })))),
@@ -29,6 +36,15 @@ function telaDeAjustes() {
       h("span", {}, nomeDoProvedor(p), !ok && h("span", { class: "pequeno-texto" }, ` ${instalar[p]}`)),
       selo(t(ok ? "encontrado" : "nao_achado"), ok ? "ok" : "aviso")))),
   ]);
+}
+
+function situacaoDaVersao() {
+  const a = estado.atualizacao;
+  return t(`at_${a.tipo}`, { v: a.versao ?? "", m: a.motivo ?? "", q: a.em ? quando(a.em) : "" });
+}
+async function instalarVersao() {
+  if (estado.jobs.some(ativo) && !await confirmar(t("reiniciar"), t("para_os_jobs"), t("reiniciar"))) return;
+  pedir("instalar_atualizacao");
 }
 
 function abrirAparencia() {
