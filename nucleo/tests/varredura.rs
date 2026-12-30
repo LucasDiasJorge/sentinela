@@ -212,12 +212,13 @@ fn continuar_so_pergunta_o_que_ficou_sem_resposta() {
 fn fechar_o_app_espera_os_agentes_sairem() {
     let p = projeto();
     let d = tempfile::tempdir().unwrap();
-    let saiu = Arc::new(AtomicUsize::new(0));
+    let (entrou, saiu) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let fabrica = {
-        let saiu = saiu.clone();
+        let (entrou, saiu) = (entrou.clone(), saiu.clone());
         move |pasta: &Path, m: Medidor| {
-            let saiu = saiu.clone();
+            let (entrou, saiu) = (entrou.clone(), saiu.clone());
             let motor = move |_: &Pedido, c: &Contexto| -> semantic_kernel_rs::Resultado<Resposta> {
+                entrou.store(1, Ordering::SeqCst);
                 while c.conferir().is_ok() {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
@@ -237,10 +238,9 @@ fn fechar_o_app_espera_os_agentes_sairem() {
     s.rodar_agora(&id).unwrap();
     std::thread::scope(|t| {
         t.spawn(|| s.trabalhar());
-        while s.jobs()[0].estado != Estado::Rodando {
+        while entrou.load(Ordering::SeqCst) == 0 {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
         s.encerrar(std::time::Duration::from_secs(5));
         assert_eq!(saiu.load(Ordering::SeqCst), 1, "não pode sobrar agente sozinho");
         assert_eq!(s.jobs()[0].estado, Estado::Parado);
