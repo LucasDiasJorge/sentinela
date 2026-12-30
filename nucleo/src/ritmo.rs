@@ -5,13 +5,13 @@
 //! outros usam o que sobra. Assim cada um termina o quanto antes, em vez de todos juntos no fim.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::erro::{regra, Resultado};
+use crate::erro::{regra, Resultado, Travar};
 
 /// Projetos que o app consegue rodar ao mesmo tempo.
 pub const MAXIMO_DE_PROJETOS: usize = 10;
@@ -75,7 +75,7 @@ impl Vagas {
 
     /// Diminuir não interrompe quem já trabalha: vale para as próximas vagas.
     pub fn mudar(&self, limite: usize) {
-        self.dentro.lock().unwrap().limite = limite.max(1);
+        self.dentro.travar().limite = limite.max(1);
         self.mudou.notify_all();
     }
 
@@ -102,7 +102,7 @@ impl Vez {
     pub fn parar(&self) {
         self.parada.store(true, Ordering::SeqCst);
         // Com a trava: quem está entre conferir a parada e dormir não perde o aviso.
-        drop(self.vagas.dentro.lock().unwrap());
+        drop(self.vagas.dentro.travar());
         self.vagas.mudou.notify_all();
     }
 
@@ -113,7 +113,7 @@ impl Vez {
     /// Espera uma vaga. `None` se mandaram parar.
     pub fn pegar(&self) -> Option<Vaga<'_>> {
         let eu = (self.ordem, self.vagas.contador.fetch_add(1, Ordering::Relaxed));
-        let mut d = self.vagas.dentro.lock().unwrap();
+        let mut d = self.vagas.dentro.travar();
         d.esperando.insert(eu);
         loop {
             if self.parada() {
@@ -135,7 +135,7 @@ impl Vez {
     /// Dorme sem ocupar vaga. `false` se mandaram parar.
     pub fn esperar(&self, quanto: Duration) -> bool {
         let fim = Instant::now() + quanto;
-        let mut d = self.vagas.dentro.lock().unwrap();
+        let mut d = self.vagas.dentro.travar();
         loop {
             if self.parada() {
                 return false;
@@ -154,7 +154,7 @@ pub struct Vaga<'a>(&'a Vagas);
 
 impl Drop for Vaga<'_> {
     fn drop(&mut self) {
-        self.0.dentro.lock().unwrap().ocupadas -= 1;
+        self.0.dentro.travar().ocupadas -= 1;
         self.0.mudou.notify_all();
     }
 }
@@ -166,7 +166,7 @@ pub struct Relogio(Mutex<(usize, Option<Instant>, Duration)>);
 
 impl Relogio {
     pub fn gasto(&self) -> Duration {
-        let (_, desde, soma) = *self.0.lock().unwrap();
+        let (_, desde, soma) = *self.0.travar();
         soma + desde.map_or(Duration::ZERO, |d| d.elapsed())
     }
 
@@ -175,7 +175,7 @@ impl Relogio {
         struct Contando<'a>(&'a Relogio);
         impl Drop for Contando<'_> {
             fn drop(&mut self) {
-                let mut r = self.0 .0.lock().unwrap();
+                let mut r = self.0 .0.travar();
                 r.0 -= 1;
                 if r.0 == 0 {
                     if let Some(d) = r.1.take() {
@@ -184,13 +184,40 @@ impl Relogio {
                 }
             }
         }
-        let mut r = self.0.lock().unwrap();
+        let mut r = self.0.travar();
         if r.0 == 0 {
             r.1 = Some(Instant::now());
         }
         r.0 += 1;
         Contando(self)
     }
+}
+
+/// Aplica `f` a cada item com até `n` threads, na ordem de entrada.
+pub fn em_paralelo<I: Sync, R: Send>(itens: &[I], n: usize, f: impl Fn(&I) -> R + Sync) -> Vec<R> {
+    let proximo = AtomicUsize::new(0);
+    let prontos: Mutex<Vec<(usize, R)>> = Mutex::default();
+    std::thread::scope(|s| {
+        for _ in 0..n.min(itens.len()) {
+            s.spawn(|| loop {
+                let i = proximo.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = itens.get(i) else { break };
+                let r = f(item);
+                prontos.travar().push((i, r));
+            });
+        }
+    });
+    let mut prontos = prontos.into_inner().unwrap();
+    prontos.sort_by_key(|(i, _)| *i);
+    prontos.into_iter().map(|(_, r)| r).collect()
+}
+
+/// Quantas threads usar para ler arquivos, sem tomar a máquina de quem está trabalhando nela.
+pub fn nucleos() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, usize::from)
+        .div_ceil(2)
+        .clamp(2, 8)
 }
 
 #[cfg(test)]
@@ -221,7 +248,7 @@ mod testes {
         assert_eq!(rodada(8), 2);
         vagas.mudar(5);
         assert_eq!(rodada(12), 5);
-        assert_eq!(vagas.dentro.lock().unwrap().ocupadas, 0);
+        assert_eq!(vagas.dentro.travar().ocupadas, 0);
     }
 
     #[test]
@@ -235,10 +262,10 @@ mod testes {
                 let ordem = &ordem;
                 s.spawn(move || {
                     let _vaga = vez.pegar().unwrap();
-                    ordem.lock().unwrap().push(nome);
+                    ordem.travar().push(nome);
                 });
             }
-            while vagas.dentro.lock().unwrap().esperando.len() < 4 {
+            while vagas.dentro.travar().esperando.len() < 4 {
                 std::thread::sleep(Duration::from_millis(2));
             }
             drop(ocupada);

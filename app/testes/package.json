@@ -1,0 +1,7 @@
+{
+  "name": "sentinela-testes-da-interface",
+  "private": true,
+  "description": "Testes da interface: as telas de verdade, com o lado Rust simulado.",
+  "scripts": { "test": "playwright test" },
+  "devDependencies": { "@playwright/test": "1.63.0" }
+}

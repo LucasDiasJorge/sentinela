@@ -148,7 +148,8 @@ Clique no ícone da lanterna, na área de ícones ocultos. Em **Agendamentos**, 
 - **Em paralelo:** escolha quantos projetos (1 a 10) e quantos agentes (1 a 32) trabalham ao mesmo tempo, em **Ajustes** ou no próprio job. Vale na hora, até para o que já está rodando. Diminuir não interrompe quem já trabalha.
 - **O que limita** é o seu plano no provedor e a memória da máquina, porque cada agente é um processo. Se o provedor pedir calma, o app espera e tenta de novo.
 - **O total de chamadas não muda** com a velocidade. Quem muda é o **nível**, e o formulário mostra quantas chamadas esperar: até 7 por projeto no normal e até 37 no profundo, fora a contestação.
-- **Rodar os que faltam:** depois de parar, de uma falha ou de o app fechar no meio, só os projetos que não terminaram rodam de novo. Eles usam a configuração atual do agendamento.
+- **Continuar de onde parou:** depois de parar, de uma falha, do prazo ou de o computador desligar, **Continuar** e **Rodar os que faltam** perguntam aos agentes só o que ficou sem resposta. Vale por 14 dias e enquanto o código for o mesmo. Se você mudar o nível ou o modelo do agendamento, valem os novos.
+- **Incompleto:** algum agente não respondeu, e parte do código não foi examinada. **Completar** refaz só essa parte.
 - **Código igual não gasta IA de novo:** nos horários, se nem o commit nem as opções mudaram em 30 dias, os achados da IA são reaproveitados. Segredos e dependências são conferidos sempre. **Rodar agora** faz tudo de novo.
 
 ### Progresso
@@ -173,6 +174,7 @@ sentinela scan src --provider claude --model opus --effort high --fail-on high
 sentinela scan ../api ../portal --combined todos.html
 sentinela scan C:\projetos          # a pasta que guarda os repositórios: varre todos
 sentinela scan C:\projetos --jobs 5 --agents 12   # projetos e agentes ao mesmo tempo
+sentinela scan --resume             # continua uma análise que parou no meio
 sentinela scan --reuse              # não repete a IA se nem o código nem as opções mudaram
 sentinela scan --diff main --level quick --max-cost 2
 sentinela scan --specialist documentos-fiscais
@@ -194,7 +196,8 @@ sentinela doctor
 | Relatórios (`.html`, `.md`, `.sarif`, `.json`) e patches | `.sentinela/execucoes/` do repositório analisado, ignorado pelo git |
 | Riscos aceitos e modelo de ameaças | `.sentinela/` do repositório, para versionar |
 | Cópias dos relatórios | `Downloads\Sentinela` |
-| Agendamentos, histórico, relatórios reunidos e instalador baixado | `%LOCALAPPDATA%\Sentinela` |
+| Respostas de uma análise que não terminou | `.sentinela/parciais/` do repositório, ignorado pelo git e apagado no fim |
+| Agendamentos, histórico, registro, relatórios reunidos e instalador baixado | `%LOCALAPPDATA%\Sentinela` |
 
 ## Antes de confiar
 
@@ -203,16 +206,23 @@ sentinela doctor
 - **`deps` envia nome e versão dos pacotes** para o [OSV](https://osv.dev). O trecho de código vai apenas ao provedor de IA que você escolheu.
 - Complementa SAST e revisão humana. Não substitui.
 
+## Se algo der errado
+
+1. Abra o job: o motivo e o log ficam nele.
+2. **Ajustes › Suporte › Abrir registro** mostra o que o app fez. Ele traz nomes de projetos e caminhos da máquina: leia antes de mandar a alguém.
+3. `sentinela doctor` confere o git, os provedores e os comandos instalados.
+
 ## Desenvolver
 
 ```sh
 cargo test                              # núcleo e terminal; não chama modelo nenhum
 cargo clippy --workspace --all-targets -- -D warnings
+(cd app/testes && npm ci && npx playwright install chromium && npx playwright test)  # as telas
 cargo build -p sentinela-cli && cargo run -p sentinela-app
 ```
 
 O [planejamento](docs/PLANEJAMENTO.md) mostra a arquitetura e as fases. As [decisões](docs/decisoes.md) separam as suas das que a IA tomou.
 
-**Publicar uma versão:** suba `version` no `Cargo.toml`, leve para a `main` e rode **Actions › Publicar release**. Depois de publicar, o workflow instala a versão anterior e confere se ela se atualiza sozinha.
+**Publicar uma versão:** suba `version` no `Cargo.toml`, escreva a seção dela em [NOVIDADES](NOVIDADES.md), leve para a `main` e rode **Actions › Publicar release**. Antes de publicar, o workflow instala o app no Windows e roda um job nele. Depois, instala a versão anterior e confere se ela se atualiza sozinha.
 
 Projeto independente, sem ligação com a Anthropic, a Microsoft ou o GitHub. MIT.

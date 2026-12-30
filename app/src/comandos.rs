@@ -1,10 +1,12 @@
 //! O que a tela pode pedir. Nada aqui recebe um caminho para abrir: só o id de um job.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
-use sentinela_nucleo::agenda::{Agenda, Aparencia, Avisar, Config, Provedor};
+use sentinela_nucleo::agenda::{pasta_dos_dados, Agenda, Aparencia, Avisar, Config, Provedor};
+use sentinela_nucleo::diario;
 use sentinela_nucleo::especialistas;
 use sentinela_nucleo::instalacao::{self, Instalada};
 use sentinela_nucleo::modelos::{self, Modelo};
@@ -12,6 +14,7 @@ use sentinela_nucleo::painel::Painel;
 use sentinela_nucleo::repo::{com_barra, gravar, projetos_em};
 use sentinela_nucleo::ritmo::Ritmo;
 use sentinela_nucleo::servico::{Job, Servico};
+use sentinela_nucleo::Travar;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
@@ -51,11 +54,39 @@ struct Especialidade {
     nome: &'static str,
 }
 
+/// O que olha o PATH, os arquivos instalados e o registro do Windows. Com jobs rodando, a tela
+/// pede o estado várias vezes por segundo, e isto quase nunca muda.
+#[derive(Clone)]
+struct Lentos {
+    provedores: Vec<(Provedor, bool)>,
+    comandos: Instalada,
+    com_o_sistema: bool,
+}
+
+static LENTOS: Mutex<Option<(Instant, Lentos)>> = Mutex::new(None);
+
+fn lentos(app: &AppHandle) -> Lentos {
+    const VALIDADE: Duration = Duration::from_secs(10);
+    if let Some((quando, l)) = &*LENTOS.travar() {
+        if quando.elapsed() < VALIDADE {
+            return l.clone();
+        }
+    }
+    let l = Lentos {
+        provedores: Provedor::TODOS.map(|p| (p, p.instalado())).into(),
+        comandos: instalacao::pasta_do_usuario().map_or(Instalada::Nao, |p| instalacao::situacao(&p)),
+        com_o_sistema: app.autolaunch().is_enabled().unwrap_or(false),
+    };
+    *LENTOS.travar() = Some((Instant::now(), l.clone()));
+    l
+}
+
 #[tauri::command(async)]
 pub fn estado(app: AppHandle, servico: S) -> R<EstadoDaTela> {
     let config = servico.config();
     let agora = Local::now();
     let idioma = servico.idioma();
+    let lentos = lentos(&app);
     Ok(EstadoDaTela {
         especialistas: especialistas::todos()
             .iter()
@@ -65,24 +96,16 @@ pub fn estado(app: AppHandle, servico: S) -> R<EstadoDaTela> {
             })
             .collect(),
         idioma,
-        jobs: servico
-            .jobs()
-            .into_iter()
-            .map(|mut j| {
-                // A última linha basta para mostrar o andamento.
-                j.log = j.log.pop().into_iter().collect();
-                j
-            })
-            .collect(),
+        jobs: servico.jobs(),
         proximas: config
             .agendas
             .iter()
             .filter(|a| a.ativa && !config.pausado)
             .filter_map(|a| Some((a.id.clone(), a.proxima(agora)?)))
             .collect(),
-        provedores: Provedor::TODOS.map(|p| (p, p.instalado())).into(),
-        comandos: instalacao::pasta_do_usuario().map_or(Instalada::Nao, |p| instalacao::situacao(&p)),
-        com_o_sistema: app.autolaunch().is_enabled().unwrap_or(false),
+        provedores: lentos.provedores,
+        comandos: lentos.comandos,
+        com_o_sistema: lentos.com_o_sistema,
         versao: sentinela_nucleo::VERSAO,
         atualizacao: app.state::<Atualizador>().situacao(),
         com_token: app.state::<Atualizador>().com_token(),
@@ -179,6 +202,21 @@ pub fn abrir_pasta(app: AppHandle, servico: S, id: Option<String>) -> R<()> {
     app.opener()
         .open_path(pasta.display().to_string(), None::<&str>)
         .map_err(texto)
+}
+
+/// O registro do app, para mandar junto quando algo dá errado.
+#[tauri::command(async)]
+pub fn abrir_registro(app: AppHandle) -> R<()> {
+    let arquivo = diario::arquivo(&pasta_dos_dados().map_err(texto)?);
+    app.opener()
+        .open_path(arquivo.display().to_string(), None::<&str>)
+        .map_err(texto)
+}
+
+/// Um erro da tela também vai para o registro.
+#[tauri::command]
+pub fn anotar_erro(texto: &str) {
+    diario::anotar(&format!("tela: {}", sentinela_nucleo::repo::encurtar(texto, 1000)));
 }
 
 /// Ao ligar, copia também o que ficou para trás.
@@ -344,12 +382,14 @@ pub fn instalar_atualizacao(app: AppHandle) -> R<()> {
 
 #[tauri::command]
 pub fn iniciar_com_o_sistema(app: AppHandle, ligado: bool) -> R<()> {
+    *LENTOS.travar() = None;
     let a = app.autolaunch();
     if ligado { a.enable() } else { a.disable() }.map_err(texto)
 }
 
 #[tauri::command]
 pub fn comandos_no_copilot(instalar: bool) -> R<()> {
+    *LENTOS.travar() = None;
     let destino = instalacao::pasta_do_usuario().map_err(texto)?;
     if !instalar {
         return instalacao::remover(&destino).map_err(texto);

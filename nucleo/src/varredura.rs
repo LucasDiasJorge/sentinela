@@ -5,7 +5,6 @@
 //! Os prompts são os mesmos arquivos instalados no Copilot (`skill/`).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -21,14 +20,15 @@ use crate::agenda::{Provedor, Tarefa};
 use crate::andamento::{Andamento, Etapa, Recado};
 use crate::comparacao::{comparar, reaproveitavel, Cobertura, Examinado, Fora, Produto};
 use crate::dependencias::{self, Fonte};
-use crate::erro::{Erro, Resultado};
+use crate::erro::{Erro, Resultado, Travar};
 use crate::especialistas::{por_id, Especialista, Indicios, POR_CACADOR};
 use crate::execucao::{iniciar, Execucao, Modo, Nivel};
 use crate::idioma;
 use crate::julgamento::{Angulo, Voto};
+use crate::parciais::Parciais;
 use crate::relatorio;
 use crate::repo::{gravar_json, ler_json, sha256, Repo};
-use crate::ritmo::{Relogio, Vez, MAXIMO_DE_AGENTES};
+use crate::ritmo::{em_paralelo, Relogio, Vez, MAXIMO_DE_AGENTES};
 use crate::segredos;
 
 /// Parte do prazo que a procura pode usar. O resto fica para contestar: achado sem voto não
@@ -61,7 +61,7 @@ pub struct Area {
     pub especialistas: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 struct Mapa {
     /// Até 10 frases: produto, execução, atacantes plausíveis, em quem o código confia
     resumo: String,
@@ -70,14 +70,14 @@ struct Mapa {
     fora: Vec<Fora>,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 struct Caca {
     candidatos: Vec<Candidato>,
     #[serde(default)]
     duvidas: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 struct Votacao {
     votos: Vec<Voto>,
 }
@@ -97,6 +97,17 @@ pub struct Medidor {
     limite_usd: f64,
 }
 
+impl std::ops::Add for Gasto {
+    type Output = Self;
+    fn add(self, o: Self) -> Self {
+        Self {
+            custo_usd: self.custo_usd + o.custo_usd,
+            tokens: self.tokens + o.tokens,
+            chamadas: self.chamadas + o.chamadas,
+        }
+    }
+}
+
 impl Medidor {
     pub fn com_limite(limite_usd: f64) -> Self {
         Self {
@@ -106,7 +117,7 @@ impl Medidor {
     }
 
     pub fn gasto(&self) -> Gasto {
-        *self.gasto.lock().unwrap()
+        *self.gasto.travar()
     }
 }
 
@@ -122,7 +133,7 @@ impl sk::Filtro for Medidor {
     }
 
     fn depois_da_resposta(&self, _: &sk::Pedido, resposta: &mut sk::Resposta) -> sk::Resultado<()> {
-        let mut g = self.gasto.lock().unwrap();
+        let mut g = self.gasto.travar();
         g.custo_usd += resposta.uso.custo_usd;
         g.tokens += resposta.uso.tokens_entrada + resposta.uso.tokens_saida;
         g.chamadas += 1;
@@ -174,7 +185,11 @@ pub fn varrer(
         tarefa.dependencias.then_some(fonte),
         avisar,
         andar,
+        &|| vez.parada(),
     )?;
+    if vez.parada() {
+        return Err(Erro::Kernel(sk::Erro::Parado));
+    }
     if tarefa.dependencias && !p.fez.dependencias && !tarefa.ia && !tarefa.segredos {
         // Era só isso que havia para fazer.
         return Err(crate::erro::regra!("{}", p.cobertura.limites.join("; ")));
@@ -206,7 +221,9 @@ pub fn varrer(
         };
         p.fez.ia = true;
     } else if tarefa.ia {
+        p.execucao.continua = tarefa.continuar;
         let kernel = fabrica(&repo.raiz, medidor.clone())?;
+        let parciais = Parciais::abrir(&repo, &p.execucao, tarefa.continuar)?;
         let equipe = Equipe {
             kernel,
             tarefa,
@@ -217,9 +234,14 @@ pub fn varrer(
             relogio: Relogio::default(),
             avisar,
             andar,
+            parciais: &parciais,
+            pasta: pasta.display().to_string(),
         };
         equipe.trabalhar(&pasta, &mut p)?;
         p.fez.ia = true;
+        if p.cobertura.faltaram == 0 {
+            parciais.apagar();
+        }
     }
     comparar(&mut p, &repo)?;
     let relatorio = relatorio::gravar_tudo(&p, &repo, &pasta)?;
@@ -238,19 +260,20 @@ fn regras_fixas(
     fonte: Option<&dyn Fonte>,
     avisar: &(dyn Fn(&str) + Sync),
     andar: &Andar<'_>,
+    parar: &(dyn Fn() -> bool + Sync),
 ) -> Resultado<()> {
     let e = &p.execucao;
     let total = usize::from(com_segredos) + usize::from(fonte.is_some());
     andar(Etapa::Conferindo, 0, total);
     if com_segredos {
         avisar("Segredos nos arquivos");
-        p.segredos = segredos::nos_arquivos(repo, &e.escopo);
+        p.segredos = segredos::nos_arquivos(repo, &e.escopo, parar);
         if e.modo == Modo::Diff {
             p.segredos
                 .retain(|s| e.arquivos.contains(&s.arquivo) || e.fora_do_git.contains(&s.arquivo));
         } else if e.commit.is_some() && e.nivel != Nivel::Quick {
             avisar("Segredos no histórico do git");
-            p.segredos.extend(segredos::no_historico(repo, &p.segredos)?);
+            p.segredos.extend(segredos::no_historico(repo, &p.segredos, parar)?);
         }
         p.fez.segredos = true;
         avisar(&format!("{} segredo(s)", p.segredos.len()));
@@ -295,7 +318,7 @@ pub fn fechar_na_pasta(
     p.sem_ancora = ler_json(&pasta.join("sem-ancora.json"))?;
     p.cobertura = ler_json(&pasta.join("cobertura.json"))?;
     p.fez.ia = true;
-    regras_fixas(repo, &mut p, com_segredos, fonte, avisar, &|_, _, _| {})?;
+    regras_fixas(repo, &mut p, com_segredos, fonte, avisar, &|_, _, _| {}, &|| false)?;
     comparar(&mut p, repo)?;
     let relatorio = relatorio::gravar_tudo(&p, repo, pasta)?;
     Ok(Saida {
@@ -315,6 +338,9 @@ struct Equipe<'a> {
     relogio: Relogio,
     avisar: &'a (dyn Fn(&str) + Sync),
     andar: &'a Andar<'a>,
+    parciais: &'a Parciais,
+    /// A pasta desta execução, como aparece nas perguntas.
+    pasta: String,
 }
 
 /// Conta a etapa, quantos terminaram nela e de quantos.
@@ -367,6 +393,7 @@ impl Equipe<'_> {
                 .unwrap_or_else(|| crate::erro::regra!("não havia nenhuma área para examinar")));
         }
         cob.incompleta |= !falhas.is_empty();
+        cob.faltaram += falhas.len();
         for (i, erro) in &falhas {
             cob.limites.push(format!("{}: {erro}", pedidos[*i].0.nome));
         }
@@ -421,6 +448,7 @@ impl Equipe<'_> {
             )
         })?;
         cob.incompleta |= !falhas.is_empty();
+        cob.faltaram += falhas.len();
         for (i, erro) in &falhas {
             cob.limites.push(format!("cético ({}): {erro}", lotes[*i].0));
         }
@@ -564,10 +592,22 @@ impl Equipe<'_> {
     }
 
     /// Um pedido a um agente. Uma falha do motor ou de formato ganha uma segunda chance.
-    fn pedir<T: DeserializeOwned + JsonSchema>(&self, papel: Papel, rotulo: &str, mensagem: &str) -> Resultado<T> {
+    fn pedir<T: Serialize + DeserializeOwned + JsonSchema>(
+        &self,
+        papel: Papel,
+        rotulo: &str,
+        mensagem: &str,
+    ) -> Resultado<T> {
         let m = &self.tarefa.motor;
+        let instrucoes = papel.instrucoes(self.idioma);
+        // A pasta da execução muda a cada vez, e não muda a pergunta.
+        let pergunta = format!("{m:?}|{instrucoes}|{}", mensagem.replace(&self.pasta, ""));
+        if let Some(pronta) = self.parciais.ler::<T>(&pergunta) {
+            (self.avisar)(&format!("{rotulo}: já respondido na vez anterior"));
+            return Ok(pronta);
+        }
         let mut agente = sk::Agente::novo(papel.nome())
-            .instrucoes(papel.instrucoes(self.idioma))
+            .instrucoes(instrucoes)
             .motor(m.provedor.to_string())
             .ferramentas(FERRAMENTAS)
             .responde::<T>();
@@ -599,7 +639,9 @@ impl Equipe<'_> {
                 ));
             }
             let controle = self.controle.clone().prazo(resta);
-            Ok(self.kernel.executar_com(&agente, mensagem, &controle)?.ler()?)
+            let resposta: T = self.kernel.executar_com(&agente, mensagem, &controle)?.ler()?;
+            self.parciais.guardar(&pergunta, &resposta);
+            Ok(resposta)
         };
         let mut paciencia = PACIENCIA.iter();
         let mut segunda = false;
@@ -642,7 +684,7 @@ impl Equipe<'_> {
         let f = |item: &I| {
             let r = f(item);
             // Contado com a trava: a barra não anda para trás.
-            let mut n = feitos.lock().unwrap();
+            let mut n = feitos.travar();
             *n += 1;
             (self.andar)(etapa, *n, itens.len());
             r
@@ -688,25 +730,6 @@ fn receita(t: &Tarefa, repo: &Repo, idioma: &str) -> String {
         ameacas,
     );
     sha256(format!("{partes:?}"))[..16].to_string()
-}
-
-/// Aplica `f` a cada item com até `n` threads, na ordem de entrada.
-pub fn em_paralelo<I: Sync, R: Send>(itens: &[I], n: usize, f: impl Fn(&I) -> R + Sync) -> Vec<R> {
-    let proximo = AtomicUsize::new(0);
-    let prontos: Mutex<Vec<(usize, R)>> = Mutex::default();
-    std::thread::scope(|s| {
-        for _ in 0..n.min(itens.len()) {
-            s.spawn(|| loop {
-                let i = proximo.fetch_add(1, Ordering::Relaxed);
-                let Some(item) = itens.get(i) else { break };
-                let r = f(item);
-                prontos.lock().unwrap().push((i, r));
-            });
-        }
-    });
-    let mut prontos = prontos.into_inner().unwrap();
-    prontos.sort_by_key(|(i, _)| *i);
-    prontos.into_iter().map(|(_, r)| r).collect()
 }
 
 /// Os especialistas com indício, um por linha, como o mapeador e a skill os recebem.

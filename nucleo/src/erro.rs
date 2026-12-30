@@ -27,3 +27,15 @@ macro_rules! regra {
     ($($arg:tt)*) => { $crate::erro::Erro::Regra(format!($($arg)*)) };
 }
 pub(crate) use regra;
+
+/// Uma thread que quebrou com a trava na mão não pode levar o app junto: o que está dentro
+/// continua valendo.
+pub trait Travar<T: ?Sized> {
+    fn travar(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T: ?Sized> Travar<T> for std::sync::Mutex<T> {
+    fn travar(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}

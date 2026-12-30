@@ -13,6 +13,7 @@ pub mod atualizacao;
 pub mod comparacao;
 pub mod copias;
 pub mod dependencias;
+pub mod diario;
 pub mod erro;
 pub mod especialistas;
 pub mod execucao;
@@ -22,6 +23,7 @@ pub mod julgamento;
 pub mod modelos;
 pub mod nomes;
 pub mod painel;
+pub mod parciais;
 pub mod patch;
 pub mod rede;
 pub mod relatorio;
@@ -32,7 +34,7 @@ pub mod segredos;
 pub mod servico;
 pub mod varredura;
 
-pub use erro::{Erro, Resultado};
+pub use erro::{Erro, Resultado, Travar};
 pub use semantic_kernel_rs::Controle;
 
 /// A versão do pacote, a mesma no terminal, no app e nos comandos instalados.

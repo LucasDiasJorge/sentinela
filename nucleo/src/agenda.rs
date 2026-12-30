@@ -76,6 +76,9 @@ pub struct Tarefa {
     /// Não repete a IA quando o código e a configuração são os mesmos da última vez.
     #[serde(default = "sim")]
     pub reaproveitar: bool,
+    /// Aproveita as respostas de uma análise que parou no meio.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continuar: bool,
     #[serde(default = "sim")]
     pub segredos: bool,
     #[serde(default = "sim")]
@@ -107,6 +110,7 @@ impl Tarefa {
             especialistas: vec![],
             ia: true,
             reaproveitar: false,
+            continuar: false,
             segredos: true,
             dependencias: true,
             motor: Motor::default(),

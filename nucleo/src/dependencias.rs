@@ -308,7 +308,7 @@ pub fn consultar(repo: &Repo, escopo: &str, fonte: &dyn Fonte) -> Resultado<Cons
         ids.truncate(MAXIMO_DE_DETALHES);
     }
     let detalhes: BTreeMap<String, Value> =
-        crate::varredura::em_paralelo(&ids, 6, |id| fonte.pedir(&format!("/v1/vulns/{id}"), None))
+        crate::ritmo::em_paralelo(&ids, 6, |id| fonte.pedir(&format!("/v1/vulns/{id}"), None))
             .into_iter()
             .zip(&ids)
             .filter_map(|(r, id)| match r {

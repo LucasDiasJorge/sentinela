@@ -10,6 +10,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::repo::Repo;
+use crate::ritmo::{em_paralelo, nucleos};
 
 /// Quantos roteiros um caçador recebe. Mais que isto dilui a atenção dele.
 pub const POR_CACADOR: usize = 3;
@@ -24,7 +25,7 @@ pub struct Especialista {
     /// Quanto um indício dele pesa: os específicos valem mais que os genéricos.
     peso: usize,
     arquivos: Option<Regex>,
-    codigo: Option<Regex>,
+    codigo: Option<regex::bytes::Regex>,
 }
 
 macro_rules! fontes {
@@ -73,7 +74,15 @@ fn ler(id: &'static str, texto: &'static str) -> Option<Especialista> {
         roteiro: roteiro.trim(),
         peso: campo("peso")?.parse().ok()?,
         arquivos: regex("arquivos"),
-        codigo: regex("codigo"),
+        // Procura no texto inteiro, só com ASCII: com `\b` Unicode, um acento no arquivo deixaria a
+        // busca dezenas de vezes mais lenta.
+        codigo: campo("codigo").map(|r| {
+            let r = regex::bytes::RegexBuilder::new(r)
+                .unicode(false)
+                .multi_line(true)
+                .build();
+            r.expect("regex do especialista")
+        }),
     })
 }
 
@@ -112,25 +121,30 @@ pub struct Indicado {
 
 impl Indicios {
     pub fn procurar(repo: &Repo, arquivos: &[String]) -> Self {
+        // Documentação fala de tudo e não prova nada.
+        let olhar = |a: &&String| !(a.ends_with(".md") || a.ends_with(".lock") || a.ends_with("-lock.json"));
+        let arquivos: Vec<&String> = arquivos.iter().filter(olhar).collect();
+        let achados = em_paralelo(&arquivos, nucleos(), |a| {
+            let texto = repo.texto(a);
+            let na_linha = |e: &Especialista| {
+                let (r, t) = (e.codigo.as_ref()?, texto.as_ref()?);
+                // Quase todo arquivo não tem nada: um teste no texto inteiro poupa as linhas.
+                r.is_match(t.as_bytes())
+                    .then(|| t.lines().position(|l| l.len() < 2000 && r.is_match(l.as_bytes())))
+                    .flatten()
+                    .map(|i| i + 1)
+            };
+            let pelo_nome = |e: &Especialista| e.arquivos.as_ref().is_some_and(|r| r.is_match(a)).then_some(1);
+            todos()
+                .iter()
+                .filter_map(|e| Some((e.id, na_linha(e).or_else(|| pelo_nome(e))?)))
+                .collect::<Vec<_>>()
+        });
         let mut s = Self::default();
-        for a in arquivos {
-            // Documentação fala de tudo e não prova nada.
-            if a.ends_with(".md") || a.ends_with(".lock") || a.ends_with("-lock.json") {
-                continue;
-            }
-            let linhas = repo.arquivo(a).and_then(|(c, _)| repo.linhas(&c));
-            for e in todos() {
-                let pelo_nome = e.arquivos.as_ref().is_some_and(|r| r.is_match(a)).then_some(1);
-                let na_linha = || {
-                    let r = e.codigo.as_ref()?;
-                    let i = linhas.as_ref()?.iter().position(|l| l.len() < 2000 && r.is_match(l))?;
-                    Some(i + 1)
-                };
-                let Some(linha) = na_linha().or(pelo_nome) else {
-                    continue;
-                };
-                s.por_arquivo.entry(a.clone()).or_default().push(e.id);
-                s.exemplo.entry(e.id).or_insert_with(|| format!("{a}:{linha}"));
+        for (a, ids) in arquivos.into_iter().zip(achados) {
+            for (id, linha) in ids {
+                s.por_arquivo.entry(a.clone()).or_default().push(id);
+                s.exemplo.entry(id).or_insert_with(|| format!("{a}:{linha}"));
             }
         }
         s
@@ -227,7 +241,7 @@ mod testes {
         for nao in ["src/conferir.rs", "conference.ts", "src/projectes.cs", "confetti.js"] {
             assert!(!nome.is_match(nao), "{nao}");
         }
-        assert!(codigo.is_match("if (ret.cStat == 100)") && !codigo.is_match("var syncStatus = 1;"));
+        assert!(codigo.is_match(b"if (ret.cStat == 100)") && !codigo.is_match(b"var syncStatus = 1;"));
     }
 
     #[test]

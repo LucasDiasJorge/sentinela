@@ -6,3 +6,7 @@ Thumbs.db
 .sentinela/execucoes/
 # Copiado na hora de gerar o instalador
 /app/binarios/
+# Testes da interface
+/app/testes/node_modules/
+/app/testes/gerado/
+/app/testes/test-results/

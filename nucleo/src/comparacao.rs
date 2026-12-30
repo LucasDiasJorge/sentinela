@@ -58,6 +58,9 @@ pub struct Cobertura {
     /// Algum agente falhou ou alguma área ficou de fora: não serve para reaproveitar.
     #[serde(default)]
     pub incompleta: bool,
+    /// Quantos agentes não responderam. Continuar a análise só repete esses.
+    #[serde(default)]
+    pub faltaram: usize,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -298,7 +301,9 @@ fn anteriores<'a>(e: &'a Execucao, repo: &Repo) -> impl Iterator<Item = (String,
         let p: Produto = ler_json(&pasta.join("resultado.json")).ok()?;
         let a = &p.execucao;
         let mesmo = a.inicio < e.inicio && (a.modo, &a.escopo, &a.base) == (e.modo, &e.escopo, &e.base);
-        mesmo.then(|| (pasta.file_name().unwrap_or_default().to_string_lossy().into_owned(), p))
+        // A que esta continua é a mesma análise: comparar com ela esconderia o que é novo.
+        let continuada = e.continua && p.cobertura.faltaram > 0 && a.commit == e.commit;
+        (mesmo && !continuada).then(|| (pasta.file_name().unwrap_or_default().to_string_lossy().into_owned(), p))
     })
 }
 

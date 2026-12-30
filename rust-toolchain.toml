@@ -1,0 +1,5 @@
+# A mesma versão aqui, no CI e no instalador: um lint novo do Rust não quebra uma publicação.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

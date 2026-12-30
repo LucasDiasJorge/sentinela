@@ -93,6 +93,9 @@ pub struct Execucao {
     /// De quando são os achados da IA, se vieram de uma execução anterior do mesmo código.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reaproveitada: Option<DateTime<Local>>,
+    /// Continua uma análise que ficou pela metade.
+    #[serde(default)]
+    pub continua: bool,
 }
 
 pub fn raiz_das_execucoes(repo: &Repo) -> PathBuf {
@@ -126,6 +129,7 @@ pub fn iniciar(
         fora_do_git: vec![],
         receita: String::new(),
         reaproveitada: None,
+        continua: false,
     };
     if modo == Modo::Diff {
         if e.commit.is_none() {

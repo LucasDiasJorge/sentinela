@@ -14,8 +14,9 @@ use sentinela_nucleo::execucao::{abrir, iniciar, listar, Modo, Nivel};
 use sentinela_nucleo::julgamento::Severidade;
 use sentinela_nucleo::painel::{Painel, Projeto};
 use sentinela_nucleo::repo::{com_barra, gravar, gravar_json, nomes_dos_projetos, projetos_em, Repo};
-use sentinela_nucleo::ritmo::{Ritmo, Vagas};
-use sentinela_nucleo::varredura::{catalogo, em_paralelo, fechar_na_pasta, kernel_padrao, varrer, Saida};
+use sentinela_nucleo::ritmo::{em_paralelo, Ritmo, Vagas};
+use sentinela_nucleo::varredura::{catalogo, fechar_na_pasta, kernel_padrao, varrer, Saida};
+use sentinela_nucleo::Travar;
 use sentinela_nucleo::{achados, idioma, instalacao, patch, sarif, segredos, Controle, Erro, Resultado};
 
 /// Saiu com problemas acima do limite pedido, e não por erro.
@@ -146,6 +147,9 @@ struct Varredura {
     /// Keep the AI findings of the last run when neither the code nor the options changed
     #[arg(long)]
     reuse: bool,
+    /// Continue a run that stopped halfway: only the questions without an answer are asked again
+    #[arg(long)]
+    resume: bool,
     /// Also write one HTML report with every project
     #[arg(long, value_name = "FILE")]
     combined: Option<PathBuf>,
@@ -209,10 +213,10 @@ fn rodar(comando: Comando) -> Resultado<ExitCode> {
             let mut achados = if staged {
                 segredos::no_commit_em_preparo(&repo)?
             } else {
-                segredos::nos_arquivos(&repo, &repo.escopo(&path)?)
+                segredos::nos_arquivos(&repo, &repo.escopo(&path)?, &|| false)
             };
             if history {
-                achados.extend(segredos::no_historico(&repo, &achados)?);
+                achados.extend(segredos::no_historico(&repo, &achados, &|| false)?);
             }
             for s in &achados {
                 let onde = s
@@ -454,6 +458,7 @@ fn scan(v: Varredura) -> Resultado<ExitCode> {
         especialistas: v.specialists,
         ia: !v.no_ai,
         reaproveitar: v.reuse,
+        continuar: v.resume,
         segredos: !v.no_secrets,
         dependencias: !v.no_deps,
         motor: Motor {
@@ -504,7 +509,7 @@ fn scan(v: Varredura) -> Resultado<ExitCode> {
                 eprintln!("· {prefixo}{l}")
             }
         });
-        let _tela = tela.lock().unwrap();
+        let _tela = tela.travar();
         if varios {
             println!("\n== {nome}");
         }

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use chrono::Local;
 use sentinela_nucleo::servico::{Estado, Job, Servico};
+use sentinela_nucleo::Travar;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
@@ -157,7 +158,7 @@ pub fn atualizar(app: &AppHandle) {
         config.agendas.iter().map(|a| (&a.id, &a.nome)).collect::<Vec<_>>()
     );
     static ULTIMA: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-    let mut ultima = ULTIMA.lock().unwrap();
+    let mut ultima = ULTIMA.travar();
     if *ultima != assinatura {
         *ultima = assinatura;
         if let Ok(m) = menu(app) {

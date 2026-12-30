@@ -74,6 +74,7 @@ function telaDeAjustes() {
     cartao(t("provedores"), estado.provedores.map(([p, ok]) => h("div", { class: "cartao-topo" },
       h("span", {}, nomeDoProvedor(p), !ok && h("span", { class: "pequeno-texto" }, ` ${instalar[p]}`)),
       selo(t(ok ? "encontrado" : "nao_achado"), ok ? "ok" : "aviso")))),
+    cartao(t("suporte"), h("p", { class: "pequeno-texto" }, t("registro_nota")), h("div", { class: "botoes" }, botao(t("abrir_registro"), () => pedir("abrir_registro")))),
   ]);
 }
 

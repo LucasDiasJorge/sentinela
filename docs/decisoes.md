@@ -153,3 +153,18 @@ Separado por quem decidiu. As da IA são propostas em vigor: se discordar, troqu
 - **Sem caminhos da máquina:** a cópia é a que se manda para alguém.
 - **Ligada por padrão**, e copia também os relatórios que já existiam. O que você apagar de lá não volta sozinho.
 - **Situação:** em vigor.
+
+### A24. As respostas dos agentes ficam guardadas até a análise terminar
+- **Por quê:** no profundo são dezenas de chamadas por projeto. Refazer todas por causa de uma falha gasta o plano à toa.
+- **Quando vale:** só ao continuar. **Rodar agora** apaga o que havia e pergunta tudo. A resposta só serve para a mesma pergunta, com o mesmo modelo, e enquanto nenhum arquivo do alvo tiver mudado de tamanho ou de data.
+- **Onde:** `.sentinela/parciais/` do repositório, fora do git, como os relatórios. Some quando a análise termina ou depois de 14 dias.
+- **Situação:** em vigor.
+
+### A25. "Incompleto" é um resultado à parte
+- **Por quê:** um relatório sem achados em que metade dos agentes não respondeu parecia um projeto sem problemas.
+- **Situação:** em vigor.
+
+### A26. O registro fica só na máquina
+- **O que guarda:** abertura, começo e fim de cada job, erros da tela e falhas internas. Nem código nem achados. São dois arquivos de até 1 MB.
+- **O que não faz:** não envia nada a ninguém.
+- **Situação:** em vigor.

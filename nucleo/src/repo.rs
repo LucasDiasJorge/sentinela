@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -10,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::erro::{regra, Resultado};
+use crate::erro::{regra, Resultado, Travar};
 
 /// Arquivos maiores que isto não são código escrito à mão.
 const TAMANHO_MAXIMO: u64 = 2 * 1024 * 1024;
@@ -94,15 +95,35 @@ impl Repo {
 
     /// As linhas de um arquivo, guardadas para a próxima vez. `None` se não for texto.
     pub fn linhas(&self, caminho: &Path) -> Option<Linhas> {
-        if let Some(l) = self.linhas.lock().unwrap().get(caminho) {
+        if let Some(l) = self.linhas.travar().get(caminho) {
             return l.clone();
         }
         let linhas = ler_texto(caminho).map(|t| Arc::new(t.lines().map(str::to_string).collect::<Vec<_>>()));
-        self.linhas
-            .lock()
-            .unwrap()
-            .insert(caminho.to_path_buf(), linhas.clone());
+        self.linhas.travar().insert(caminho.to_path_buf(), linhas.clone());
         linhas
+    }
+
+    /// O texto inteiro, para quem vai passar por todos os arquivos. Não fica guardado: a análise
+    /// dura horas, e o código de cada projeto ocuparia a memória o tempo todo.
+    pub fn texto(&self, relativo: &str) -> Option<String> {
+        ler_texto(&self.arquivo(relativo)?.0)
+    }
+
+    /// Muda quando algum arquivo do escopo muda: nome, tamanho e data de cada um.
+    pub fn assinatura(&self, escopo: &str) -> String {
+        let mut h = Sha256::new();
+        for a in self.arquivos(escopo) {
+            let Ok(m) = std::fs::metadata(self.raiz.join(&a)) else {
+                continue;
+            };
+            let quando = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            h.update(format!("{a}|{}|{quando}\n", m.len()));
+        }
+        format!("{:x}", h.finalize())
     }
 
     /// O texto da linha (a primeira é 1), se o arquivo e a linha existirem.
@@ -254,7 +275,11 @@ pub fn gravar(caminho: &Path, texto: &str) -> Resultado<()> {
     let mut nome = caminho.file_name().unwrap_or_default().to_os_string();
     nome.push(".tmp");
     let provisorio = caminho.with_file_name(nome);
-    std::fs::write(&provisorio, texto)?;
+    let mut arquivo = std::fs::File::create(&provisorio)?;
+    arquivo.write_all(texto.as_bytes())?;
+    // Sem isto, uma queda de energia pode deixar o nome novo com o conteúdo vazio.
+    arquivo.sync_all()?;
+    drop(arquivo);
     std::fs::rename(&provisorio, caminho)?;
     Ok(())
 }

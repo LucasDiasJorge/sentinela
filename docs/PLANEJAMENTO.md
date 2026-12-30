@@ -24,6 +24,7 @@ Encontrar vulnerabilidades no código com agentes de IA, de dois jeitos que usam
 | Voltar e avançar como no Chrome | Barra de título, `Alt+←` e `Alt+→`, botões laterais do mouse |
 | Relatórios organizados em Downloads | Uma pasta por agendamento e uma por execução, com o geral e o de cada projeto |
 | Barra de progresso | A geral, do lote, e a de cada projeto |
+| 1.0 em qualidade de produção | Continuar de onde parou, desempenho medido, registro, testes das telas e uso real no Windows antes de publicar |
 | App mais especialista | Dez roteiros por assunto, usados pelo app e pelo `/security` |
 | Provedor, modelo e esforço | `semantic-kernel-rs`, com os motores Claude Code e Copilot |
 

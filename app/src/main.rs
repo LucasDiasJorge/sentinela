@@ -17,6 +17,7 @@ use std::time::Duration;
 use chrono::Local;
 use sentinela_nucleo::agenda::pasta_dos_dados;
 use sentinela_nucleo::dependencias::Osv;
+use sentinela_nucleo::diario::{self, anotar};
 use sentinela_nucleo::instalacao::{self, Instalada};
 use sentinela_nucleo::ritmo::MAXIMO_DE_PROJETOS;
 use sentinela_nucleo::servico::{Aviso, Estado, Servico};
@@ -31,6 +32,13 @@ pub const ESCONDIDO: &str = "--hidden";
 fn main() {
     let mudou = Arc::new(AtomicBool::new(false));
     let servico = pasta_dos_dados().and_then(|dados| {
+        // Sem registro o app ainda serve: não é motivo para não abrir.
+        let _ = diario::abrir(&dados);
+        anotar(&format!(
+            "Sentinela {} abriu ({})",
+            sentinela_nucleo::VERSAO,
+            std::env::consts::OS
+        ));
         let mudou = mudou.clone();
         Servico::abrir(
             dados,
@@ -47,7 +55,7 @@ fn main() {
         Ok(s) => Arc::new(s),
         Err(e) => {
             // Um config.json estragado não é sobrescrito: melhor avisar que perder os agendamentos.
-            eprintln!("erro: {e}");
+            anotar(&format!("erro: {e}"));
             falha_ao_abrir(&e.to_string());
             std::process::exit(1);
         }
@@ -78,6 +86,8 @@ fn main() {
             comandos::abrir_relatorio,
             comandos::abrir_pasta,
             comandos::copiar_relatorios,
+            comandos::abrir_registro,
+            comandos::anotar_erro,
             comandos::escolher_pastas,
             comandos::pausar,
             comandos::ajustar,
@@ -111,7 +121,7 @@ fn main() {
     app.run(|app, evento| match evento {
         // Fechar a janela não fecha o app. Sair pelo menu passa um código e segue.
         RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
-        RunEvent::Exit => app.state::<Arc<Servico>>().encerrar(),
+        RunEvent::Exit => app.state::<Arc<Servico>>().encerrar(Duration::from_secs(8)),
         _ => {}
     });
 }
@@ -139,7 +149,7 @@ pub fn mostrar(app: &AppHandle) {
             .center()
             .build();
         if let Err(e) = r {
-            eprintln!("não consegui abrir a janela: {e}");
+            anotar(&format!("não consegui abrir a janela: {e}"));
         }
     });
 }
@@ -167,7 +177,7 @@ fn preparar(app: &AppHandle, servico: &Servico) {
     let situacao = instalacao::situacao(&destino);
     if primeira || situacao == Instalada::OutraVersao {
         if let Err(e) = instalacao::instalar(&destino, &instalacao::chamada(&programa)) {
-            eprintln!("comandos do Copilot: {e}");
+            anotar(&format!("comandos do Copilot: {e}"));
         }
     }
     if primeira {
@@ -191,7 +201,7 @@ fn trabalhar(app: &AppHandle, servico: Arc<Servico>, mudou: Arc<AtomicBool>) {
         let servico = servico.clone();
         move || loop {
             if let Err(e) = servico.conferir_relogio(Local::now()) {
-                eprintln!("agendador: {e}");
+                anotar(&format!("agendador: {e}"));
             }
             std::thread::sleep(Duration::from_secs(20));
         }

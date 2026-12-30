@@ -9,6 +9,7 @@ use sentinela_nucleo::agenda::pasta_dos_dados;
 use sentinela_nucleo::atualizacao::{baixar, ler_token, procurar, GitHub, Pacote, Versao};
 use sentinela_nucleo::repo::comando;
 use sentinela_nucleo::servico::Servico;
+use sentinela_nucleo::Travar;
 use sentinela_nucleo::{Erro, Resultado};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -51,15 +52,11 @@ pub struct Atualizador {
 
 impl Atualizador {
     pub fn situacao(&self) -> Situacao {
-        self.situacao.lock().unwrap().clone()
+        self.situacao.travar().clone()
     }
 
     pub fn com_token(&self) -> bool {
-        *self
-            .com_token
-            .lock()
-            .unwrap()
-            .get_or_insert_with(|| cofre::ler().is_some())
+        *self.com_token.travar().get_or_insert_with(|| cofre::ler().is_some())
     }
 
     /// Confere no GitHub antes de guardar: um token errado só seria notado na próxima versão.
@@ -67,19 +64,19 @@ impl Atualizador {
         let token = ler_token(texto)?;
         GitHub::conferir_token(&token)?;
         cofre::guardar(&token)?;
-        *self.com_token.lock().unwrap() = Some(true);
+        *self.com_token.travar() = Some(true);
         Ok(())
     }
 
     pub fn remover_token(&self) -> Resultado<()> {
         cofre::remover()?;
-        *self.com_token.lock().unwrap() = Some(false);
+        *self.com_token.travar() = Some(false);
         Ok(())
     }
 }
 
 fn mudar(app: &AppHandle, nova: Situacao) {
-    *app.state::<Atualizador>().situacao.lock().unwrap() = nova;
+    *app.state::<Atualizador>().situacao.travar() = nova;
     let _ = app.emit("mudou", ());
 }
 
@@ -96,7 +93,8 @@ pub fn acompanhar(app: &AppHandle) {
             if pode_sozinho(&app) {
                 if let Err(e) = instalar(&app, true) {
                     // Sem o pacote, só tenta de novo na próxima consulta.
-                    *app.state::<Atualizador>().pacote.lock().unwrap() = None;
+                    *app.state::<Atualizador>().pacote.travar() = None;
+                    sentinela_nucleo::diario::anotar(&format!("atualização: {e}"));
                     mudar(&app, Situacao::Falhou { motivo: e.to_string() });
                 }
             }
@@ -109,7 +107,7 @@ pub fn acompanhar(app: &AppHandle) {
 pub fn conferir(app: &AppHandle) {
     let a = app.state::<Atualizador>();
     let Ok(_vez) = a.ocupado.try_lock() else { return };
-    let ja_baixada = a.pacote.lock().unwrap().as_ref().map(|p| p.versao);
+    let ja_baixada = a.pacote.travar().as_ref().map(|p| p.versao);
     mudar(app, Situacao::Conferindo);
     let origem = GitHub::novo(cofre::ler());
     let r = procurar(&origem, Versao::atual()).and_then(|nova| {
@@ -120,7 +118,7 @@ pub fn conferir(app: &AppHandle) {
         if ja_baixada != Some(versao) {
             mudar(app, Situacao::Baixando { versao: texto.clone() });
             let pacote = baixar(&origem, versao, &pasta_dos_dados()?.join("atualizacao"))?;
-            *a.pacote.lock().unwrap() = Some(pacote);
+            *a.pacote.travar() = Some(pacote);
         }
         Ok(Situacao::Pronta { versao: texto })
     });
@@ -130,7 +128,10 @@ pub fn conferir(app: &AppHandle) {
         match (r, ja_baixada) {
             (Ok(s), _) => s,
             (Err(_), Some(v)) => Situacao::Pronta { versao: v.to_string() },
-            (Err(e), None) => Situacao::Falhou { motivo: e.to_string() },
+            (Err(e), None) => {
+                sentinela_nucleo::diario::anotar(&format!("atualização: {e}"));
+                Situacao::Falhou { motivo: e.to_string() }
+            }
         },
     );
 }
@@ -140,8 +141,7 @@ fn pode_sozinho(app: &AppHandle) -> bool {
     let versao = app
         .state::<Atualizador>()
         .pacote
-        .lock()
-        .unwrap()
+        .travar()
         .as_ref()
         .map(|p| p.versao.to_string());
     cfg!(windows)
@@ -175,8 +175,7 @@ pub fn instalar(app: &AppHandle, escondido: bool) -> Resultado<()> {
     let pacote = app
         .state::<Atualizador>()
         .pacote
-        .lock()
-        .unwrap()
+        .travar()
         .clone()
         .ok_or_else(|| regra("não há versão nova baixada"))?;
     if !cfg!(windows) {
@@ -198,6 +197,7 @@ pub fn instalar(app: &AppHandle, escondido: bool) -> Resultado<()> {
         std::fs::write(r, pacote.versao.to_string())?;
     }
     c.spawn()?;
+    sentinela_nucleo::diario::anotar(&format!("instalando a {}", pacote.versao));
     app.exit(0);
     Ok(())
 }

@@ -174,17 +174,25 @@ function desenhar() {
   desenharConteudo();
 }
 
+let pedido = 0;
 async function atualizar() {
+  const este = ++pedido;
   // Um relatório aberto não muda mais: outro job andando não mexe em quem está lendo.
   const lendo = mostraJob() && doJob.id === lugar.id && doJob.relatorio;
-  estado = await invoke("estado");
+  const novo = await invoke("estado");
+  // Duas respostas podem chegar trocadas: a mais velha não apaga a mais nova.
+  if (este < pedido) return;
+  estado = novo;
   if (mostraJob() && !lendo) await carregarJob();
   desenharBarra();
   desenharLateral();
   if (lendo && estado.jobs.some((j) => j.id === lugar.id || j.lote === lugar.id)) return;
   // Um formulário em edição ou uma lista aberta não se redesenham por baixo de quem usa.
   const listaAberta = document.activeElement?.tagName === "SELECT" && lugar.tela !== "ajustes";
-  if (lugar.tela !== "agenda" && !listaAberta) desenharConteudo();
+  // Quem está copiando um trecho do log não perde a seleção.
+  const s = getSelection();
+  const copiando = !s.isCollapsed && document.getElementById("conteudo").contains(s.anchorNode);
+  if (lugar.tela !== "agenda" && !listaAberta && !copiando) desenharConteudo();
 }
 
 addEventListener("resize", async () => {
@@ -208,6 +216,8 @@ function atualizarLogo() {
 addEventListener("pointerdown", () => { apertadoEm = Date.now(); }, true);
 for (const fim of ["pointerup", "pointercancel", "blur"]) addEventListener(fim, () => { apertadoEm = 0; }, true);
 listen("mudou", atualizarLogo);
+addEventListener("error", (e) => invoke("anotar_erro", { texto: `${e.message} (${e.filename}:${e.lineno})` }));
+addEventListener("unhandledrejection", (e) => invoke("anotar_erro", { texto: String(e.reason?.stack ?? e.reason) }));
 // Durações e "hoje" envelhecem mesmo sem nada mudar.
 setInterval(() => estado && lugar.tela === "jobs" && desenharConteudo(), 30000);
 

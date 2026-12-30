@@ -33,8 +33,9 @@ jobs:
           if [ -n "$(git ls-remote --tags origin "refs/tags/v$versao")" ]; then
             echo "::error::A v$versao já foi publicada. Suba a versão no Cargo.toml."; exit 1
           fi
+          grep -q "^## $versao$" NOVIDADES.md || { echo "::error::Escreva a seção $versao no NOVIDADES.md."; exit 1; }
           echo "versao=$versao" >> "$GITHUB_OUTPUT"
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install
       - run: cargo test --locked
       - name: Programa do terminal, que vai dentro do pacote
         shell: bash
@@ -44,7 +45,7 @@ jobs:
           cp target/release/sentinela.exe app/binarios/sentinela-x86_64-pc-windows-msvc.exe
       - name: Instalador
         working-directory: app
-        run: npx --yes @tauri-apps/cli@2 build --config tauri.pacote.json --bundles nsis
+        run: npx --yes @tauri-apps/cli@2.13.1 build --config tauri.pacote.json --bundles nsis
       - name: Instalar de verdade e usar
         shell: pwsh
         run: |
@@ -68,6 +69,9 @@ jobs:
           Invoke-Expression "$chamada doctor"
           Invoke-Expression "$chamada scan --no-ai --lang pt-BR"
           if ($LASTEXITCODE) { throw 'a varredura falhou' }
+      - name: Um job inteiro, do relógio à cópia em Downloads
+        shell: pwsh
+        run: .github/release/usar.ps1 -Pasta "$env:LOCALAPPDATA\Sentinela"
       - uses: actions/upload-artifact@v6
         with:
           name: instalador
@@ -92,7 +96,8 @@ jobs:
       - name: Hashes, tag e release
         run: |
           (cd pacote && sha256sum -- *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
-          gh release create "v$VERSAO" pacote/* --target "$GITHUB_SHA" --title "Sentinela $VERSAO" --generate-notes ${{ inputs.rascunho && '--draft' || '' }}
+          awk -v v="## $VERSAO" '$0 == v {dentro = 1; next} /^## / {dentro = 0} dentro' NOVIDADES.md > notas.md
+          gh release create "v$VERSAO" pacote/* --target "$GITHUB_SHA" --title "Sentinela $VERSAO" --notes-file notas.md ${{ inputs.rascunho && '--draft' || '' }}
 
   # A prova de que quem já tem o app recebe esta versão.
   atualizacao:

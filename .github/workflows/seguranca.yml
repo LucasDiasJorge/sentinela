@@ -1,0 +1,26 @@
+# Uma falha pode ser descoberta numa biblioteca sem que nada mude aqui: confere toda semana.
+name: Dependências
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.lock, .github/workflows/seguranca.yml]
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  auditoria:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0
+      - run: command -v cargo-audit || cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit

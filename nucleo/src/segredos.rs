@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::LazyLock;
 
+use regex::bytes::{RegexSet, RegexSetBuilder};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +16,7 @@ use crate::achados::MARCA;
 use crate::erro::{regra, Resultado};
 use crate::julgamento::Severidade;
 use crate::repo::{comando, compacto, encurtar, sha256, Repo};
+use crate::ritmo::{em_paralelo, nucleos};
 
 /// Escrito na própria linha, libera um falso positivo.
 const LIBERADO: &str = "sentinela:allow";
@@ -158,6 +160,16 @@ static REGRAS: LazyLock<Vec<Regra>> = LazyLock::new(|| {
     ]
 });
 
+/// Todas de uma vez: diz quais regras podem casar, sem rodar uma por uma. Quase todo arquivo
+/// não casa com nenhuma. Só ASCII: com `\b` Unicode, um acento no texto leva a busca para um
+/// caminho dezenas de vezes mais lento.
+static TODAS: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSetBuilder::new(REGRAS.iter().map(|r| r.padrao.as_str()))
+        .unicode(false)
+        .build()
+        .expect("regex fixa")
+});
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Segredo {
     pub id: String,
@@ -174,32 +186,38 @@ pub struct Segredo {
     pub commit: Option<String>,
 }
 
-/// Procura nos arquivos do escopo.
-pub fn nos_arquivos(repo: &Repo, escopo: &str) -> Vec<Segredo> {
-    let mut busca = Busca::default();
-    for rel in repo.arquivos(escopo) {
-        let Some((caminho, _)) = repo.arquivo(&rel) else {
-            continue;
-        };
-        for (i, linha) in repo.linhas(&caminho).iter().flat_map(|l| l.iter()).enumerate() {
-            busca.linha(&rel, i + 1, linha, None);
+/// Procura nos arquivos do escopo. Se `parar` disser que sim, volta com o que achou até ali.
+pub fn nos_arquivos(repo: &Repo, escopo: &str, parar: &(dyn Fn() -> bool + Sync)) -> Vec<Segredo> {
+    let arquivos = repo.arquivos(escopo);
+    let por_arquivo = em_paralelo(&arquivos, nucleos(), |rel| {
+        let mut busca = Busca::default();
+        let texto = if parar() { None } else { repo.texto(rel) };
+        if let Some(texto) = texto.filter(|t| TODAS.is_match(t.as_bytes())) {
+            for (i, linha) in texto.lines().enumerate() {
+                busca.linha(rel, i + 1, linha, None);
+            }
         }
+        busca.fim()
+    });
+    let mut todos: Vec<Segredo> = por_arquivo.into_iter().flatten().collect();
+    for (i, s) in todos.iter_mut().enumerate() {
+        s.id = format!("S{}", i + 1);
     }
-    busca.fim()
+    todos
 }
 
 /// Só o que está preparado para o commit. É o que a trava de commit usa.
 pub fn no_commit_em_preparo(repo: &Repo) -> Resultado<Vec<Segredo>> {
     let mut busca = Busca::default();
-    no_diff(repo, &["diff", "--cached"], &mut busca)?;
+    no_diff(repo, &["diff", "--cached"], &mut busca, &|| false)?;
     Ok(busca.fim())
 }
 
 /// O histórico inteiro, em todas as branches. Traz só o que não está mais nos arquivos:
 /// apagar a linha não invalida a chave.
-pub fn no_historico(repo: &Repo, atuais: &[Segredo]) -> Resultado<Vec<Segredo>> {
+pub fn no_historico(repo: &Repo, atuais: &[Segredo], parar: &dyn Fn() -> bool) -> Resultado<Vec<Segredo>> {
     let mut busca = Busca::default();
-    no_diff(repo, &["log", "--all", "-p", "--format=commit:%H"], &mut busca)?;
+    no_diff(repo, &["log", "--all", "-p", "--format=commit:%H"], &mut busca, parar)?;
     let agora: HashSet<&str> = atuais.iter().map(|s| s.impressao.as_str()).collect();
     let mut antigos = busca.fim();
     antigos.retain(|s| !agora.contains(s.impressao.as_str()));
@@ -210,7 +228,7 @@ pub fn no_historico(repo: &Repo, atuais: &[Segredo]) -> Resultado<Vec<Segredo>> 
 }
 
 /// Lê as linhas acrescentadas de uma saída de diff, sem carregá-la inteira na memória.
-fn no_diff(repo: &Repo, args: &[&str], busca: &mut Busca) -> Resultado<()> {
+fn no_diff(repo: &Repo, args: &[&str], busca: &mut Busca, parar: &dyn Fn() -> bool) -> Resultado<()> {
     let mut filho = comando("git")
         .args(["-c", "core.quotePath=false"])
         .args(args)
@@ -228,6 +246,11 @@ fn no_diff(repo: &Repo, args: &[&str], busca: &mut Busca) -> Resultado<()> {
         let texto = String::from_utf8_lossy(&bytes);
         let linha = texto.trim_end_matches(['\n', '\r']);
         if let Some(c) = linha.strip_prefix("commit:") {
+            if parar() {
+                let _ = filho.kill();
+                let _ = filho.wait();
+                return Ok(());
+            }
             commit = Some(c.to_string());
         } else if linha.starts_with("diff --git ") {
             (arquivo, cabecalho) = (String::new(), true);
@@ -267,7 +290,8 @@ impl Busca {
         let trava = [".lock", "-lock.json", "lock.yaml", ".lock.json"]
             .iter()
             .any(|f| arquivo.ends_with(f));
-        for r in REGRAS.iter() {
+        for i in TODAS.matches(linha.as_bytes()) {
+            let r = &REGRAS[i];
             if trava && r.aleatorio {
                 continue; // hashes de pacotes parecem segredos
             }
@@ -499,9 +523,9 @@ mod testes {
         std::fs::write(&arquivo, "{}\n").unwrap();
         g(&["commit", "-qam", "b"]);
         let repo = Repo::achar(t.path()).unwrap();
-        let atuais = nos_arquivos(&repo, ".");
+        let atuais = nos_arquivos(&repo, ".", &|| false);
         assert!(atuais.is_empty());
-        let antigos = no_historico(&repo, &atuais).unwrap();
+        let antigos = no_historico(&repo, &atuais, &|| false).unwrap();
         assert_eq!(antigos.len(), 1);
         assert!(antigos[0].commit.is_some());
     }

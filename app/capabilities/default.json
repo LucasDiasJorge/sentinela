@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "A tela chama os comandos do app, ouve o aviso de que algo mudou e arrasta a janela pela barra de título.",
+  "description": "A tela chama os comandos do app, ouve o aviso de que algo mudou, arrasta a janela pela barra de título e deixa o plugin de notificação ver se pode avisar.",
   "windows": ["principal"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize", "notification:allow-is-permission-granted"]
 }

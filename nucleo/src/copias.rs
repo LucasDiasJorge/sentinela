@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::erro::{regra, Resultado};
+use crate::erro::{regra, Resultado, Travar};
 use crate::execucao::abrir;
 use crate::idioma;
 use crate::painel::{Painel, Projeto};
@@ -163,7 +163,7 @@ impl Servico {
             .copias
             .as_ref()
             .ok_or_else(|| regra!("não achei a pasta de downloads"))?;
-        let _um_por_vez = copias.trava.lock().unwrap_or_else(|e| e.into_inner());
+        let _um_por_vez = copias.trava.travar();
         let jobs = self.juntos(id)?;
         let pasta = Self::pasta_da_copia(&copias.raiz, &jobs);
         let nomes = arquivos(&jobs);

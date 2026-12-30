@@ -138,6 +138,115 @@ fn cada_area_recebe_os_especialistas_do_que_existe_nela() {
     assert!(c[0].contains("# Injeção e entrada hostil") && !c[0].contains("# Navegador e interface web"));
 }
 
+/// Um motor que conta as perguntas e, enquanto `quebrado`, não responde às de um ângulo.
+fn motor_que_falha(
+    chamadas: Arc<AtomicUsize>,
+    quebrado: Arc<AtomicUsize>,
+) -> impl Fn(&Path, Medidor) -> Result<Kernel, Falha> {
+    move |pasta: &Path, m: Medidor| {
+        let (chamadas, quebrado) = (chamadas.clone(), quebrado.clone());
+        let motor = move |p: &Pedido, c: &Contexto| {
+            chamadas.fetch_add(1, Ordering::SeqCst);
+            if quebrado.load(Ordering::SeqCst) == 1 && p.mensagem.contains("**defesa**") {
+                return Err(Erro::motor("teste", "caiu a conexão"));
+            }
+            modelo(p, c)
+        };
+        Ok(Kernel::construtor()
+            .motor_chamado("claude", motor)
+            .filtro(m)
+            .pasta(pasta)
+            .construir()?)
+    }
+}
+
+#[test]
+fn continuar_so_pergunta_o_que_ficou_sem_resposta() {
+    let p = projeto();
+    let (chamadas, quebrado) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(1)));
+    let d = tempfile::tempdir().unwrap();
+    let fabrica = motor_que_falha(chamadas.clone(), quebrado.clone());
+    let s = Arc::new(Servico::abrir(d.path().into(), Box::new(fabrica), Box::new(SemRede), Box::new(|| {})).unwrap());
+    let id = s.salvar_agenda(agenda(p.path())).unwrap().agendas[0].id.clone();
+    s.rodar_agora(&id).unwrap();
+    s.trabalhar().unwrap();
+    let j = &s.jobs()[0];
+    assert_eq!((j.estado, j.incompleto, j.completo()), (Estado::Concluido, true, false));
+    // Mapa, caça e três votos; o que falhou ganhou uma segunda tentativa.
+    assert_eq!(chamadas.swap(0, Ordering::SeqCst), 6);
+
+    // Voltou a conexão: só o ângulo que faltava é perguntado.
+    quebrado.store(0, Ordering::SeqCst);
+    assert_eq!(s.retomar(&j.id).unwrap(), 1);
+    s.trabalhar().unwrap();
+    let j = &s.jobs()[0];
+    assert_eq!(chamadas.swap(0, Ordering::SeqCst), 1);
+    assert!(j.completo());
+    let r = j.resumo.unwrap();
+    assert_eq!(
+        (r.high, r.novos),
+        (1, 1),
+        "a metade anterior é a mesma análise: o achado ainda é novo"
+    );
+    assert!(s.retomar(&j.id).is_ok_and(|n| n == 0), "não sobrou nada");
+    let parciais = p.path().join(".sentinela/parciais");
+    assert!(std::fs::read_dir(&parciais)
+        .unwrap()
+        .flatten()
+        .all(|i| !i.path().is_dir()));
+
+    // O código mudou no meio: as respostas antigas não valem.
+    quebrado.store(1, Ordering::SeqCst);
+    s.rodar_agora(&id).unwrap();
+    s.trabalhar().unwrap();
+    std::fs::write(p.path().join("outro.js"), "novo();\n").unwrap();
+    quebrado.store(0, Ordering::SeqCst);
+    chamadas.store(0, Ordering::SeqCst);
+    let ultimo = s.jobs()[0].id.clone();
+    s.retomar(&ultimo).unwrap();
+    s.trabalhar().unwrap();
+    assert_eq!(chamadas.load(Ordering::SeqCst), 5, "tudo de novo");
+}
+
+#[test]
+fn fechar_o_app_espera_os_agentes_sairem() {
+    let p = projeto();
+    let d = tempfile::tempdir().unwrap();
+    let saiu = Arc::new(AtomicUsize::new(0));
+    let fabrica = {
+        let saiu = saiu.clone();
+        move |pasta: &Path, m: Medidor| {
+            let saiu = saiu.clone();
+            let motor = move |_: &Pedido, c: &Contexto| -> semantic_kernel_rs::Resultado<Resposta> {
+                while c.conferir().is_ok() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                saiu.store(1, Ordering::SeqCst);
+                Err(Erro::Parado)
+            };
+            Ok(Kernel::construtor()
+                .motor_chamado("claude", motor)
+                .filtro(m)
+                .pasta(pasta)
+                .construir()?)
+        }
+    };
+    let s = Arc::new(Servico::abrir(d.path().into(), Box::new(fabrica), Box::new(SemRede), Box::new(|| {})).unwrap());
+    let id = s.salvar_agenda(agenda(p.path())).unwrap().agendas[0].id.clone();
+    s.rodar_agora(&id).unwrap();
+    std::thread::scope(|t| {
+        t.spawn(|| s.trabalhar());
+        while s.jobs()[0].estado != Estado::Rodando {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        s.encerrar(std::time::Duration::from_secs(5));
+        assert_eq!(saiu.load(Ordering::SeqCst), 1, "não pode sobrar agente sozinho");
+        assert_eq!(s.jobs()[0].estado, Estado::Parado);
+    });
+}
+
 #[test]
 fn cada_relatorio_ganha_uma_copia_arrumada_por_agendamento_e_data() {
     let projetos: Vec<_> = (0..2).map(|_| projeto()).collect();
